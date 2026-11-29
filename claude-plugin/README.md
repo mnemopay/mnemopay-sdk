@@ -1,6 +1,6 @@
 # MnemoPay Claude Code Plugin
 
-Payment infrastructure for AI agents. Gives Claude Code a full financial stack: charge for services, manage balances, shop autonomously with escrow, track credit scores, and persist memories with cryptographic integrity.
+Governance and audit for agents that take consequential actions. Gives Claude Code a policy-checked, approval-gated, fully audited action path: charge and settle through real rails, cap spend, track an agent's credit score, and persist memories with cryptographic integrity. Every decision lands in a tamper-evident audit chain you can export as an EU AI Act Article 12 bundle.
 
 ## Skills
 

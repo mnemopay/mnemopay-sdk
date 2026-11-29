@@ -46,6 +46,11 @@
       "require": "./dist/middleware/mistral.js",
       "types": "./dist/middleware/mistral.d.ts"
     },
+    "./middleware/vercel-ai": {
+      "import": "./dist/middleware/vercel-ai.js",
+      "require": "./dist/middleware/vercel-ai.js",
+      "types": "./dist/middleware/vercel-ai.d.ts"
+    },
     "./langgraph": {
       "import": "./dist/langgraph/tools.js",
       "require": "./dist/langgraph/tools.js",
@@ -249,7 +254,9 @@
     "ed25519",
     "agent-credit-scoring",
     "credit-score",
-    "firecrawl"
+    "firecrawl",
+    "vercel-ai-sdk",
+    "ai-sdk-middleware"
   ],
   "author": "J&B Enterprise LLC <info@getbizsuite.com>",
   "license": "Apache-2.0",

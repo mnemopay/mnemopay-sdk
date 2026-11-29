@@ -4,6 +4,15 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+Added:
+- `@mnemopay/sdk/middleware/vercel-ai`: governance middleware for the Vercel AI SDK (v5 `wrapLanguageModel`
+  and v4 shapes, structural types only). `governanceMiddleware()` gates the `llm_call`, filters blocked or
+  approval-pending tool calls out of generate and stream results and tells the model why; `governTools()`
+  enforces the same policy at tool execution. Every decision is an `AuditChain` event with the matched rule id.
+- `claude-plugin`: manifest 1.3.0 with a governance-led description and keywords (no functional change).
+
 ## [1.17.0] - 2026-11-18
 
 Added:
