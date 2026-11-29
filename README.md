@@ -691,6 +691,36 @@ const mistral = MistralMiddleware.wrap(new Mistral({ apiKey }), agent);
 import { mnemoPayTools } from "@mnemopay/sdk/langgraph";
 ```
 
+### Governance middleware for the Vercel AI SDK
+
+Policy, approvals and the audit chain in the model loop, not around it. Works with
+AI SDK v5 (`wrapLanguageModel`) and v4; no dependency on `ai` itself.
+
+```ts
+import { wrapLanguageModel, generateText, tool } from "ai";
+import { openai } from "@ai-sdk/openai";
+import { AuditChain, InMemoryApprovalStore, defaultEuAiActPolicy } from "@mnemopay/sdk";
+import { governanceMiddleware, governTools } from "@mnemopay/sdk/middleware/vercel-ai";
+
+const gov = {
+  policy: defaultEuAiActPolicy(),
+  chain: new AuditChain({ path: "./audit/agent.jsonl", strict: true }),
+  approvals: new InMemoryApprovalStore(),
+  estimateUsd: (name, input) => (name === "pay" ? Number((input as { usd?: number }).usd ?? 0) : 0),
+};
+
+const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: governanceMiddleware(gov) });
+const tools = governTools({ pay: tool({ /* ... */ }) }, gov);
+await generateText({ model, tools, prompt: "Pay the invoice" });
+```
+
+`governanceMiddleware` gates the `llm_call`, then removes any tool call the policy blocks (or parks
+for approval) from the model's output and tells the model why in a text part, so the agent loop can
+recover instead of crashing. `governTools` enforces the same policy when a tool would actually
+execute. Every verdict is an `AuditChain` event carrying the rule id, so the Article 12 bundle shows
+not just what the agent did but which rule decided it. Prompts and tool inputs are hashed, not
+stored, unless you pass `redact: false`.
+
 ---
 
 ## Architecture

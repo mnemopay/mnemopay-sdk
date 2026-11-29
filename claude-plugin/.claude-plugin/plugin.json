@@ -1,12 +1,21 @@
 {
   "name": "mnemopay",
-  "description": "Payment infrastructure for AI agents — Agent Credit Score (300-850), real payment rails (Stripe/Paystack/Lightning), autonomous shopping with escrow, hash-chained ledger, behavioral finance. 100K-operation stress tested.",
-  "version": "1.2.0",
+  "description": "Governance and audit for AI agents inside Claude Code: policy-checked actions, human approvals, spend caps, tamper-evident audit chain (EU AI Act Article 12 export), plus governed memory and payment rails.",
+  "version": "1.3.0",
   "author": {
     "name": "Jeremiah Omiagbo",
     "url": "https://github.com/mnemopay"
   },
   "homepage": "https://github.com/mnemopay/mnemopay-sdk",
   "repository": "https://github.com/mnemopay/mnemopay-sdk",
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "keywords": [
+    "agent-governance",
+    "audit-log",
+    "approvals",
+    "eu-ai-act",
+    "payments",
+    "memory",
+    "mcp"
+  ]
 }
