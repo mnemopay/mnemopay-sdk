@@ -4,7 +4,7 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.18.0] - 2026-11-28
 
 Added:
 - `@mnemopay/sdk/middleware/vercel-ai`: governance middleware for the Vercel AI SDK (v5 `wrapLanguageModel`
