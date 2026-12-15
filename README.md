@@ -636,10 +636,13 @@ npx @mnemopay/sdk init
 claude mcp add mnemopay -s user -- npx -y @mnemopay/sdk
 ```
 
-**Default tool group: `essentials` (14 tools, ~1K tokens).** One of the
-lightest MCP servers you can install — MnemoPay only loads memory + wallet +
-tx by default so it doesn't tax your agent's context budget.
+**Default tool group: `essentials` (25 of 95 tools).** Governance comes first:
+check every consequential action against a policy, record what the agent did,
+and export tamper-evident evidence. All of it runs locally with no API keys.
 
+- `governance`: `policy_set`, `policy_lint`, `policy_evaluate`, `risk_classify`,
+  `charter_validate`, `action_begin`, `action_update`, `action_end`, `action_list`,
+  `audit_bundle_export`, `audit_bundle_verify`
 - `memory`: `remember`, `recall`, `forget`, `reinforce`, `consolidate`
 - `wallet`: `balance`, `profile`, `history`, `logs`
 - `tx`: `charge`, `settle`, `refund`, `dispute`, `receipt_get`

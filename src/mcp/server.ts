@@ -3,8 +3,8 @@
  * MnemoPay Unified MCP Server
  *
  * Exposes MnemoPay SDK methods as MCP tools. Any MCP-compatible client
- * (Claude Desktop, Cursor, Windsurf, OpenClaw, Hermes) gets agent memory
- * + wallet capabilities instantly.
+ * (Claude Desktop, Cursor, Windsurf, OpenClaw, Hermes) gets agent governance
+ * (policy verdicts, action ledger, audit bundles) + memory + wallet instantly.
  *
  * Usage:
  *   npx @mnemopay/mcp-server                         # stdio, essentials (default)
@@ -13,7 +13,7 @@
  *   npx @mnemopay/mcp-server --http --port 3200      # HTTP/SSE mode
  *
  * Tool groups (pass via --tools=... or MNEMOPAY_TOOLS env var):
- *   essentials  memory + wallet + tx          (default — minimal context)
+ *   essentials  governance + memory + wallet + tx   (default — 25 tools)
  *   memory      remember/recall/forget/reinforce/consolidate
  *   wallet      balance/profile/history/logs
  *   tx          charge/settle/refund/dispute/receipt_get
@@ -21,7 +21,7 @@
  *   hitl        approval queue (shop + charge requests)
  *   payments    payment_method_* + payout_*
  *   webhooks    webhook_register/list
- *   fico        agent_fico_score/behavioral/anomaly/fraud/reputation
+ *   fico        agent_fico_score/behavioral/anomaly/fraud/reputation (alias: reputation)
  *   security    memory_integrity_check/history_export
  *   governance  charter/policy/risk/action-ledger/audit-bundle tools
  *   identity    KYA identity + scoped capability tokens + kill switch
@@ -670,9 +670,11 @@ function getBrainAdapter(): SQLiteAdapter | null {
 
 // ─── Tool group registry ────────────────────────────────────────────────────
 // Users select tool groups via --tools=<csv> or MNEMOPAY_TOOLS env var to
-// control MCP context weight. Default = "essentials" (~1K tokens instead of ~3.8K).
+// control MCP context weight. Default = "essentials": governance + memory +
+// wallet + tx (25 of 95 tools). Governance is in the default because it is what
+// the package is for, and every governance tool runs locally with no API keys.
 
-const TOOL_GROUPS: Record<string, string[]> = {
+export const TOOL_GROUPS: Record<string, string[]> = {
   memory: ["remember", "recall", "forget", "reinforce", "consolidate"],
   wallet: ["balance", "profile", "history", "logs"],
   tx: ["charge", "settle", "refund", "dispute", "receipt_get"],
@@ -725,14 +727,15 @@ const TOOL_GROUPS: Record<string, string[]> = {
 };
 
 const GROUP_ALIASES: Record<string, string[]> = {
-  essentials: ["memory", "wallet", "tx"],
+  essentials: ["governance", "memory", "wallet", "tx"],
   agent: ["memory", "wallet", "tx", "commerce", "hitl", "payments", "webhooks", "governance", "identity", "skills", "spatial", "agent_os"],
+  reputation: ["fico"],
   all: Object.keys(TOOL_GROUPS),
 };
 
-function resolveToolFilter(spec: string | undefined): Set<string> {
+export function resolveToolFilter(spec: string | undefined): Set<string> {
   const raw = (spec ?? "essentials").trim().toLowerCase();
-  if (!raw) return new Set(TOOL_GROUPS.memory.concat(TOOL_GROUPS.wallet, TOOL_GROUPS.tx));
+  if (!raw) return resolveToolFilter("essentials");
   const requested = raw.split(",").map(s => s.trim()).filter(Boolean);
   const allowed = new Set<string>();
   for (const token of requested) {
@@ -1428,18 +1431,18 @@ const TOOLS = [
   // Governance and action-evidence tools
   {
     name: "charter_validate",
-    description: "Validate an agent mission charter before execution.",
+    description: "Validate an agent mission charter (name, goal, budget, agents, outputs) before a run starts. Returns { valid: true, charter }; fails with the reason when a required field is missing or malformed.",
     inputSchema: {
       type: "object" as const,
       properties: {
-        charter: { type: "object", description: "Charter object containing goal, budget, agents, and outputs" },
+        charter: { type: "object", description: "Charter object containing name, goal, budget, agents, and outputs" },
       },
       required: ["charter"],
     },
   },
   {
     name: "policy_lint",
-    description: "Lint a governance policy for invalid, contradictory, or ineffective rules.",
+    description: "Check a governance policy for invalid, contradictory, or unreachable rules without activating it. Returns { ok, issues[] } where each issue has a severity and message. Use before policy_set.",
     inputSchema: {
       type: "object" as const,
       properties: { policy: { type: "object", description: "MnemoPay governance policy" } },
@@ -1448,7 +1451,7 @@ const TOOLS = [
   },
   {
     name: "policy_set",
-    description: "Set the active MCP governance policy. Uses MnemoGuard defaults when policy is omitted.",
+    description: "Activate the governance policy that policy_evaluate checks against. Pass a full policy, or omit it and give approvalThresholdUsd / hardCapUsd / blockTargets to build the default risk policy. Refuses a policy that fails lint. Recorded in the audit chain.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1461,7 +1464,7 @@ const TOOLS = [
   },
   {
     name: "policy_evaluate",
-    description: "Evaluate a proposed tool, model, HTTP, file, or payment action against the active policy.",
+    description: "Call BEFORE the agent performs a consequential action (tool call, model call, HTTP request, file write, payment). Returns a verdict: { allowed: true } | { allowed: false, reason, matched_rule } | { needs_approval: true, reason, matched_rule }, plus a risk level. Every verdict is appended to the tamper-evident audit chain. Runs locally in microseconds.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1476,7 +1479,7 @@ const TOOLS = [
   },
   {
     name: "risk_classify",
-    description: "Classify a proposed action as low, medium, high, or critical risk.",
+    description: "Classify a proposed action as low, medium, high, or critical risk with a short rationale. Read-only: does not consult the policy or write to the audit chain (use policy_evaluate for a verdict).",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1491,7 +1494,7 @@ const TOOLS = [
   },
   {
     name: "action_begin",
-    description: "Begin a typed action-ledger record before an agent acts.",
+    description: "Open an action-ledger record when the agent starts a consequential task: intent, plan, and risk (classified automatically if omitted). Returns the record with its actionId for action_update and action_end.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1505,7 +1508,7 @@ const TOOLS = [
   },
   {
     name: "action_update",
-    description: "Append tools, memories, files, sites, cost, plan, or rollback notes to an action.",
+    description: "Add evidence to an open action record: tools used, memories used, files accessed, sites visited, cost, revised plan, or rollback notes. Set executing: true when the action starts running.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1524,7 +1527,7 @@ const TOOLS = [
   },
   {
     name: "action_end",
-    description: "Complete, fail, block, or roll back an action-ledger record.",
+    description: "Close an action record with its outcome: completed (with result), failed or blocked (with error), or rolled_back. Closed records are part of the exportable audit bundle.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1538,7 +1541,7 @@ const TOOLS = [
   },
   {
     name: "action_list",
-    description: "List typed agent actions and their lifecycle evidence.",
+    description: "List action-ledger records and their lifecycle evidence, optionally for one agentId.",
     inputSchema: {
       type: "object" as const,
       properties: { agentId: { type: "string" } },
@@ -1546,7 +1549,7 @@ const TOOLS = [
   },
   {
     name: "audit_bundle_export",
-    description: "Export the action ledger as a Merkle-rooted audit bundle.",
+    description: "Export everything recorded so far (policy verdicts, action records) as a Merkle-rooted, hash-chained audit bundle suitable as EU AI Act Article 12 record-keeping evidence. Pass the result to audit_bundle_verify to check it.",
     inputSchema: {
       type: "object" as const,
       properties: { meta: { type: "object", description: "Optional bundle metadata" } },
@@ -1554,7 +1557,7 @@ const TOOLS = [
   },
   {
     name: "audit_bundle_verify",
-    description: "Verify the Merkle root of an exported action-ledger audit bundle.",
+    description: "Verify an exported audit bundle: recomputes the Merkle root over its events (and checks event signatures when present). Returns { ok: true }, or { ok: false, reason } if any event was altered, removed, or reordered.",
     inputSchema: {
       type: "object" as const,
       properties: { bundle: { type: "object", description: "Bundle returned by audit_bundle_export" } },
