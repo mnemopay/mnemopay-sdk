@@ -167,8 +167,9 @@ describe("ap2 — verification failures", () => {
     const cred = toAp2Credential(sampleInput(did, privateKey, publicKey));
     const notMultibase: Ap2Credential = {
       ...cred,
-      // Strip the `z` prefix → not a Multibase string anymore.
-      proof: { ...cred.proof, proofValue: cred.proof.proofValue.slice(1) },
+      // Swap the `z` prefix for a non-Multibase one. Stripping it was flaky: about
+      // 1 in 300 signatures encode as "zz…", which still decodes as Multibase.
+      proof: { ...cred.proof, proofValue: "!" + cred.proof.proofValue.slice(1) },
     };
     const result = verifyAp2Credential(notMultibase);
     expect(result.valid).toBe(false);
