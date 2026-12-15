@@ -4,6 +4,18 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+Changed:
+- MCP server: the default `essentials` tool group now includes `governance` (policy_set, policy_lint,
+  policy_evaluate, risk_classify, charter_validate, action_*, audit_bundle_export/verify): 25 tools,
+  up from 14. Purely additive; `--tools=memory,wallet,tx` restores the old set.
+- MCP server: governance tool descriptions now say when to call each tool and what it returns.
+
+Fixed:
+- MCP server: `--tools=reputation` (documented in the README) was not a group name and silently fell
+  back to the default; it is now an alias for the `fico` group.
+
 ## [1.18.0] - 2026-11-28
 
 Added:
