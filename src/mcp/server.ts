@@ -935,7 +935,7 @@ const TOOLS = [
   {
     name: "remember",
     description:
-      "Store a memory persisted across sessions. Importance auto-scored if omitted.",
+      "Save a fact, preference, or outcome the agent should still know in later sessions. Importance (0-1) is auto-scored from the content when omitted; tags help later recall. Returns { id, status: \"stored\" }; keep the id for reinforce or forget.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1007,7 +1007,7 @@ const TOOLS = [
   },
   {
     name: "consolidate",
-    description: "Prune stale memories below the decay threshold.",
+    description: "Housekeeping: permanently delete memories whose decayed score (importance weighted by age and how often they were recalled) has fallen below the prune threshold. Takes no input and returns how many were pruned. Use forget instead to remove one specific memory.",
     inputSchema: { type: "object" as const, properties: {} },
   },
   {
@@ -1063,12 +1063,12 @@ const TOOLS = [
   },
   {
     name: "profile",
-    description: "Agent stats: reputation, wallet, memory count, tx count.",
+    description: "One-call snapshot of this agent: { id, reputation, wallet, memoriesCount, transactionsCount }. Use balance for just the money, reputation for the full trust report, history for individual transactions.",
     inputSchema: { type: "object" as const, properties: {} },
   },
   {
     name: "logs",
-    description: "Audit trail of memory and payment actions.",
+    description: "Raw audit trail of memory, payment, and fraud events (e.g. memory:stored, payment:pending, payment:completed, payment:refunded, fraud:flagged), one timestamped line per event, up to `limit` (default 20). Use history for a transaction-only view.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1078,7 +1078,7 @@ const TOOLS = [
   },
   {
     name: "history",
-    description: "Transaction history, most recent first.",
+    description: "List this agent's transactions (pending, completed, refunded, disputed) as one line each: amount, status, reason; up to `limit` (default 10). Use receipt_get for the full detail of one transaction.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1324,7 +1324,7 @@ const TOOLS = [
   // ── Receipts & Export ─────────────────────────────────────────────────────
   {
     name: "receipt_get",
-    description: "Get a formatted receipt for a transaction.",
+    description: "Get a printable receipt for one transaction by txId: date, agent, amount, status, reason, and payment rail, plus platform fee, net amount, and external reference when present. Fails if the txId is unknown.",
     inputSchema: {
       type: "object" as const,
       properties: {

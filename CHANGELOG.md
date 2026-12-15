@@ -4,6 +4,13 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [1.19.1] - 2026-12-14
+
+Changed:
+- MCP server: rewrote the descriptions of remember, consolidate, profile, logs, history and receipt_get
+  (graded C by Glama's tool-definition score) to say when to use each, what it returns, and how it differs
+  from neighbouring read tools. Descriptions only; no schema or behaviour change.
+
 ## [1.19.0] - 2026-12-14
 
 Changed:
