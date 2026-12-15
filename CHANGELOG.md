@@ -4,7 +4,7 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.19.0] - 2026-12-14
 
 Changed:
 - MCP server: the default `essentials` tool group now includes `governance` (policy_set, policy_lint,
