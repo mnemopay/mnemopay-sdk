@@ -1,22 +1,22 @@
 {
   "generator": "@mnemopay/sdk (TypeScript) AuditChain v2, fix/fiscalgate-and-bundle-verify",
-  "note": "Throwaway test key; only public material is included. 5 events (odd count exercises RFC 6962 promotion), sequence_start 3, per-event + bundle Ed25519 signatures.",
+  "note": "Throwaway test key; only public material is included. 16 events (11 with keys whose UTF-16 vs code-point order differs; even count + promotion across levels), sequence_start 3, per-event + bundle Ed25519 signatures.",
   "key": {
-    "did": "did:mp:9e1f3718a6734d945c7553e58cc42b44",
-    "public_key": "302a300506032b657003210035d57cecb87715be1eb60bec79b2afa17f7e90785eef6f5a1fc94cd095f23770"
+    "did": "did:mp:ad348d92ebe075523215e8b4221a95b0",
+    "public_key": "302a300506032b657003210060f53a076f61ad2881d67d79cddf3526c08573d88ed4d358836474ad307385fd"
   },
-  "expected_merkle_root": "11ad0acdfb73c397a157d4e0866fd2ce02f147bac3febf65bdda056fcc5391af",
+  "expected_merkle_root": "dab5e70208d608cb39401716d33048f995aad0f49684bc88a46be1aae5b712ad",
   "bundle": {
     "version": 2,
-    "built_at": "2026-12-22T18:16:25.028Z",
+    "built_at": "2026-12-22T20:17:17.009Z",
     "meta": {
       "producer": "@mnemopay/sdk fixture generator"
     },
     "events": [
       {
-        "id": "f1d5a14e-592c-4592-9150-9ed2843fcf4e",
+        "id": "8b3cb7b7-45a3-47f1-a10f-8cb137ecf7e4",
         "sequence": 3,
-        "occurred_at": "2026-12-22T18:16:25.017Z",
+        "occurred_at": "2026-12-22T20:17:16.985Z",
         "kind": "mission.start",
         "payload": {
           "charter": "cross-runtime",
@@ -25,12 +25,12 @@
             "approvalThresholdUsd": 2.5
           }
         },
-        "signature": "1KFDzpUdy0QCwEpBBfjYbMZ+vSN/07IkuY2/t3zfrgqhUgCaXcSJ2g9XQRMKrBgllhdYyK2k/A1txAId6GXFCA=="
+        "signature": "No7kEBhivFGV9hAZvzKdMqqAhnoUp0VYocfbMsAGGBeZOK+pH94EfSXmm654Mu7jYre9YAt9FjOVyMpExAGfBQ=="
       },
       {
-        "id": "49f4856a-cf2a-4e21-b95c-628658086ab4",
+        "id": "6376d055-85ee-4bbe-b82a-282c251e9161",
         "sequence": 4,
-        "occurred_at": "2026-12-22T18:16:25.025Z",
+        "occurred_at": "2026-12-22T20:17:16.992Z",
         "kind": "llm.call",
         "payload": {
           "note": "café 😀 \u0007  ",
@@ -38,13 +38,13 @@
           "tiny": 1.5e-7,
           "big": 1e+21
         },
-        "parent_id": "f1d5a14e-592c-4592-9150-9ed2843fcf4e",
-        "signature": "gpnucUmKVVIAAHpjstGmS4rBmYLWgZuxid8ylvmT2eYnZkeyY9+a3Lcpc9cdKnEz1yM2pQHI08q+E3o0ADp7CA=="
+        "parent_id": "8b3cb7b7-45a3-47f1-a10f-8cb137ecf7e4",
+        "signature": "ub92FIyN1JusItcNf8bE6ig/CA/w5aJuUEJnadnH19UcKDlffkxdxaWifHmlF7OYDhRo/LoLECP6yeNaYq65Bw=="
       },
       {
-        "id": "a3a30202-6738-4494-84ce-f36449711a9b",
+        "id": "bb5f2252-a16c-498b-bc49-80f8b98d7fa5",
         "sequence": 5,
-        "occurred_at": "2026-12-22T18:16:25.026Z",
+        "occurred_at": "2026-12-22T20:17:16.993Z",
         "kind": "payment.settled",
         "payload": {
           "amount": 42.42,
@@ -55,12 +55,12 @@
             "b"
           ]
         },
-        "signature": "EolcgPDZsxdnWoWOZ2Mm4qaocSW+VcJcydyYFHOA4Lwgb7vQGqcrLlOC76flaBt8KeAs7YB65oOXj49clrvzBg=="
+        "signature": "Hhi8h0a4NV4GsXuw/2wQCUtmpnhJ96RXH3SAPTrc2UMnyul0RF0TnnvxPBtQMJIrADltnxW92NUPDt2+wsh3Aw=="
       },
       {
-        "id": "911ecd66-acc5-4b36-bdd3-3f75370ab825",
+        "id": "2d478b70-ed6d-405f-93de-7a12e9fe2e9d",
         "sequence": 6,
-        "occurred_at": "2026-12-22T18:16:25.027Z",
+        "occurred_at": "2026-12-22T20:17:16.993Z",
         "kind": "policy.verdict",
         "payload": {
           "allowed": false,
@@ -76,29 +76,975 @@
             ]
           }
         },
-        "signature": "4xswCERqWFFj0EQfPLVxT3/1yhfjam1pRAdxf4KHTnUv0FoAbBPsULX9aFZP2tqdbBzRUSDK22a+uTo8QXJMBA=="
+        "signature": "/xNI3kOudygEGZwaycErp/6USkEz0m56u9ygyzL2XoB/iHcEb89SGHgejTeHlaWP1auCrqKMQk31zX5pbPDnDw=="
       },
       {
-        "id": "039158d6-881a-495c-a948-949361eac20a",
+        "id": "e047359a-79a7-44d1-9df8-0fa62c01e2c0",
         "sequence": 7,
-        "occurred_at": "2026-12-22T18:16:25.027Z",
+        "occurred_at": "2026-12-22T20:17:16.994Z",
+        "kind": "utf16.keys.0",
+        "payload": {
+          "￿0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "￿"
+            ]
+          },
+          "􏿿1": {
+            "😀": 1,
+            "é": [
+              1,
+              "￿"
+            ]
+          },
+          "é2": {
+            "": 2,
+            "a": [
+              2,
+              "￿"
+            ]
+          },
+          " 0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "￿"
+            ]
+          },
+          "😀1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "￿"
+            ]
+          },
+          "ﬁ2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "￿"
+            ]
+          },
+          "a0": {
+            "é": 6,
+            "￿": [
+              6,
+              "￿"
+            ]
+          },
+          "日本1": {
+            "a": 7,
+            "😀": [
+              7,
+              "￿"
+            ]
+          },
+          "2": {
+            "Z": 8,
+            "": [
+              8,
+              "￿"
+            ]
+          },
+          "𝄞0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "￿"
+            ]
+          },
+          "Z1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "￿"
+            ]
+          }
+        },
+        "signature": "HOieVJPXjBRxhtOeYu5zNZDg8ozhTfFC1Zgn+Nn7cEo4PC66s1CClg+X4DwWFcoWXNFED6EdyAqItPNDb1oFBw=="
+      },
+      {
+        "id": "d8546ca1-51fb-4797-9acb-418c13b83a7f",
+        "sequence": 8,
+        "occurred_at": "2026-12-22T20:17:16.996Z",
+        "kind": "utf16.keys.1",
+        "payload": {
+          "😀0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "😀"
+            ]
+          },
+          "ﬁ1": {
+            "😀": 1,
+            "é": [
+              1,
+              "😀"
+            ]
+          },
+          "a2": {
+            "": 2,
+            "a": [
+              2,
+              "😀"
+            ]
+          },
+          "日本0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "😀"
+            ]
+          },
+          "1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "😀"
+            ]
+          },
+          "𝄞2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "😀"
+            ]
+          },
+          "Z0": {
+            "é": 6,
+            "￿": [
+              6,
+              "😀"
+            ]
+          },
+          "￿1": {
+            "a": 7,
+            "😀": [
+              7,
+              "😀"
+            ]
+          },
+          "􏿿2": {
+            "Z": 8,
+            "": [
+              8,
+              "😀"
+            ]
+          },
+          "é0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "😀"
+            ]
+          },
+          " 1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "😀"
+            ]
+          }
+        },
+        "signature": "T1k8+xJaXTc+2bul9UUcZt6UXvvCiXRlHvY2IjTTiTaXyqFSt6lf7qpHyZ7B98elH/5IywGxJKAF6OO+ZqgvAQ=="
+      },
+      {
+        "id": "87b782c5-eb44-4256-a52a-9a94619df845",
+        "sequence": 9,
+        "occurred_at": "2026-12-22T20:17:16.997Z",
+        "kind": "utf16.keys.2",
+        "payload": {
+          "0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              ""
+            ]
+          },
+          "𝄞1": {
+            "😀": 1,
+            "é": [
+              1,
+              ""
+            ]
+          },
+          "Z2": {
+            "": 2,
+            "a": [
+              2,
+              ""
+            ]
+          },
+          "￿0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              ""
+            ]
+          },
+          "􏿿1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              ""
+            ]
+          },
+          "é2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              ""
+            ]
+          },
+          " 0": {
+            "é": 6,
+            "￿": [
+              6,
+              ""
+            ]
+          },
+          "😀1": {
+            "a": 7,
+            "😀": [
+              7,
+              ""
+            ]
+          },
+          "ﬁ2": {
+            "Z": 8,
+            "": [
+              8,
+              ""
+            ]
+          },
+          "a0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              ""
+            ]
+          },
+          "日本1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              ""
+            ]
+          }
+        },
+        "signature": "wKR7MalI77CAy1qFuYyu9LP/KiJ5z4a3iHSkoPkJM8ejYcyxLgbriZImLatvQaRCy3WakluSWGCnQCL4FnwhDA=="
+      },
+      {
+        "id": "cf168267-f379-4057-b4c1-a80e21823bf2",
+        "sequence": 10,
+        "occurred_at": "2026-12-22T20:17:16.998Z",
+        "kind": "utf16.keys.3",
+        "payload": {
+          "􏿿0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "􏿿"
+            ]
+          },
+          "é1": {
+            "😀": 1,
+            "é": [
+              1,
+              "􏿿"
+            ]
+          },
+          " 2": {
+            "": 2,
+            "a": [
+              2,
+              "􏿿"
+            ]
+          },
+          "😀0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "􏿿"
+            ]
+          },
+          "ﬁ1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "􏿿"
+            ]
+          },
+          "a2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "􏿿"
+            ]
+          },
+          "日本0": {
+            "é": 6,
+            "￿": [
+              6,
+              "􏿿"
+            ]
+          },
+          "1": {
+            "a": 7,
+            "😀": [
+              7,
+              "􏿿"
+            ]
+          },
+          "𝄞2": {
+            "Z": 8,
+            "": [
+              8,
+              "􏿿"
+            ]
+          },
+          "Z0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "􏿿"
+            ]
+          },
+          "￿1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "􏿿"
+            ]
+          }
+        },
+        "signature": "P2JNIYgTXx0VpylKq82aehivmULIwsWzFTPMQcENc6yMy48atbcuPOocBBv19JKsdovo9VP8MhgJD8/8cJBeBQ=="
+      },
+      {
+        "id": "25fed91e-3ed3-465c-8bde-b60f7f7f7cd6",
+        "sequence": 11,
+        "occurred_at": "2026-12-22T20:17:16.999Z",
+        "kind": "utf16.keys.4",
+        "payload": {
+          "ﬁ0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "ﬁ"
+            ]
+          },
+          "a1": {
+            "😀": 1,
+            "é": [
+              1,
+              "ﬁ"
+            ]
+          },
+          "日本2": {
+            "": 2,
+            "a": [
+              2,
+              "ﬁ"
+            ]
+          },
+          "0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "ﬁ"
+            ]
+          },
+          "𝄞1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "ﬁ"
+            ]
+          },
+          "Z2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "ﬁ"
+            ]
+          },
+          "￿0": {
+            "é": 6,
+            "￿": [
+              6,
+              "ﬁ"
+            ]
+          },
+          "􏿿1": {
+            "a": 7,
+            "😀": [
+              7,
+              "ﬁ"
+            ]
+          },
+          "é2": {
+            "Z": 8,
+            "": [
+              8,
+              "ﬁ"
+            ]
+          },
+          " 0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "ﬁ"
+            ]
+          },
+          "😀1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "ﬁ"
+            ]
+          }
+        },
+        "signature": "ZWxyibwzk55H7kZF86QFb1i4hgBvIxOtQZ4IUzYpl5j8SSg+AbXWGa6YkWZdB40Qn3bOYobFuN++fBlOF/4qDw=="
+      },
+      {
+        "id": "7c45f559-da0c-4010-b84a-c9720325567b",
+        "sequence": 12,
+        "occurred_at": "2026-12-22T20:17:17.000Z",
+        "kind": "utf16.keys.5",
+        "payload": {
+          "𝄞0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "𝄞"
+            ]
+          },
+          "Z1": {
+            "😀": 1,
+            "é": [
+              1,
+              "𝄞"
+            ]
+          },
+          "￿2": {
+            "": 2,
+            "a": [
+              2,
+              "𝄞"
+            ]
+          },
+          "􏿿0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "𝄞"
+            ]
+          },
+          "é1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "𝄞"
+            ]
+          },
+          " 2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "𝄞"
+            ]
+          },
+          "😀0": {
+            "é": 6,
+            "￿": [
+              6,
+              "𝄞"
+            ]
+          },
+          "ﬁ1": {
+            "a": 7,
+            "😀": [
+              7,
+              "𝄞"
+            ]
+          },
+          "a2": {
+            "Z": 8,
+            "": [
+              8,
+              "𝄞"
+            ]
+          },
+          "日本0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "𝄞"
+            ]
+          },
+          "1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "𝄞"
+            ]
+          }
+        },
+        "signature": "C87zqLLAL7fe2Wwc4jinh5vEFrnrQXhYippGzNgAdiOgx++/g6l0tPr0hZik8leRcsdwNpkVHEmxuYdA98WsDg=="
+      },
+      {
+        "id": "520f55f2-94d1-4c8b-b608-ece1d22845ab",
+        "sequence": 13,
+        "occurred_at": "2026-12-22T20:17:17.002Z",
+        "kind": "utf16.keys.6",
+        "payload": {
+          "é0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "é"
+            ]
+          },
+          " 1": {
+            "😀": 1,
+            "é": [
+              1,
+              "é"
+            ]
+          },
+          "😀2": {
+            "": 2,
+            "a": [
+              2,
+              "é"
+            ]
+          },
+          "ﬁ0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "é"
+            ]
+          },
+          "a1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "é"
+            ]
+          },
+          "日本2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "é"
+            ]
+          },
+          "0": {
+            "é": 6,
+            "￿": [
+              6,
+              "é"
+            ]
+          },
+          "𝄞1": {
+            "a": 7,
+            "😀": [
+              7,
+              "é"
+            ]
+          },
+          "Z2": {
+            "Z": 8,
+            "": [
+              8,
+              "é"
+            ]
+          },
+          "￿0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "é"
+            ]
+          },
+          "􏿿1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "é"
+            ]
+          }
+        },
+        "signature": "ADG//gUr3rLj3xHtyCa16NUxax4NBW7vlz7r8yO7VbfBvobhqRXBIeAXYoBS1GfLOpxdK8b48Dd7NewOzcbcAw=="
+      },
+      {
+        "id": "616b4b35-123d-4d8c-857a-79aebf951041",
+        "sequence": 14,
+        "occurred_at": "2026-12-22T20:17:17.003Z",
+        "kind": "utf16.keys.7",
+        "payload": {
+          "a0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "a"
+            ]
+          },
+          "日本1": {
+            "😀": 1,
+            "é": [
+              1,
+              "a"
+            ]
+          },
+          "2": {
+            "": 2,
+            "a": [
+              2,
+              "a"
+            ]
+          },
+          "𝄞0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "a"
+            ]
+          },
+          "Z1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "a"
+            ]
+          },
+          "￿2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "a"
+            ]
+          },
+          "􏿿0": {
+            "é": 6,
+            "￿": [
+              6,
+              "a"
+            ]
+          },
+          "é1": {
+            "a": 7,
+            "😀": [
+              7,
+              "a"
+            ]
+          },
+          " 2": {
+            "Z": 8,
+            "": [
+              8,
+              "a"
+            ]
+          },
+          "😀0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "a"
+            ]
+          },
+          "ﬁ1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "a"
+            ]
+          }
+        },
+        "signature": "Ezwt0kuZWcgSjyP/OPWlP45IloafsRX5KebnUKE9fynAllq+LbLRYEWGow3vOLYHv0iIPzlT9lZbgqWydQmtCw=="
+      },
+      {
+        "id": "0aa96359-526e-4f37-a97a-3f6c25970be2",
+        "sequence": 15,
+        "occurred_at": "2026-12-22T20:17:17.004Z",
+        "kind": "utf16.keys.8",
+        "payload": {
+          "Z0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "Z"
+            ]
+          },
+          "￿1": {
+            "😀": 1,
+            "é": [
+              1,
+              "Z"
+            ]
+          },
+          "􏿿2": {
+            "": 2,
+            "a": [
+              2,
+              "Z"
+            ]
+          },
+          "é0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "Z"
+            ]
+          },
+          " 1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "Z"
+            ]
+          },
+          "😀2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "Z"
+            ]
+          },
+          "ﬁ0": {
+            "é": 6,
+            "￿": [
+              6,
+              "Z"
+            ]
+          },
+          "a1": {
+            "a": 7,
+            "😀": [
+              7,
+              "Z"
+            ]
+          },
+          "日本2": {
+            "Z": 8,
+            "": [
+              8,
+              "Z"
+            ]
+          },
+          "0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "Z"
+            ]
+          },
+          "𝄞1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "Z"
+            ]
+          }
+        },
+        "signature": "3wlxXkdcUpmb+A6N6keTqh6g1DWmqVuYziB4HlP7u43TANFff+c3Cj4hf6kiS8oc/ShmMDekr8h+XLZ1ucJoCA=="
+      },
+      {
+        "id": "af401fa7-6840-4fd1-825a-a2e53e539fcf",
+        "sequence": 16,
+        "occurred_at": "2026-12-22T20:17:17.005Z",
+        "kind": "utf16.keys.9",
+        "payload": {
+          " 0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              " "
+            ]
+          },
+          "😀1": {
+            "😀": 1,
+            "é": [
+              1,
+              " "
+            ]
+          },
+          "ﬁ2": {
+            "": 2,
+            "a": [
+              2,
+              " "
+            ]
+          },
+          "a0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              " "
+            ]
+          },
+          "日本1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              " "
+            ]
+          },
+          "2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              " "
+            ]
+          },
+          "𝄞0": {
+            "é": 6,
+            "￿": [
+              6,
+              " "
+            ]
+          },
+          "Z1": {
+            "a": 7,
+            "😀": [
+              7,
+              " "
+            ]
+          },
+          "￿2": {
+            "Z": 8,
+            "": [
+              8,
+              " "
+            ]
+          },
+          "􏿿0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              " "
+            ]
+          },
+          "é1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              " "
+            ]
+          }
+        },
+        "signature": "thLkNqxsXGWoHFV0+o2SlwH4evd/4b0n5ETLIs7hXJAWoSyKBuFVfZ2Kgtm63WVa+S2O3APHyGMdwiFWtbmCBw=="
+      },
+      {
+        "id": "f0dc5d16-ebd1-4683-b285-a7709ac5515e",
+        "sequence": 17,
+        "occurred_at": "2026-12-22T20:17:17.006Z",
+        "kind": "utf16.keys.10",
+        "payload": {
+          "日本0": {
+            "￿": 0,
+            "𝄞": [
+              0,
+              "日本"
+            ]
+          },
+          "1": {
+            "😀": 1,
+            "é": [
+              1,
+              "日本"
+            ]
+          },
+          "𝄞2": {
+            "": 2,
+            "a": [
+              2,
+              "日本"
+            ]
+          },
+          "Z0": {
+            "􏿿": 3,
+            "Z": [
+              3,
+              "日本"
+            ]
+          },
+          "￿1": {
+            "ﬁ": 4,
+            " ": [
+              4,
+              "日本"
+            ]
+          },
+          "􏿿2": {
+            "𝄞": 5,
+            "日本": [
+              5,
+              "日本"
+            ]
+          },
+          "é0": {
+            "é": 6,
+            "￿": [
+              6,
+              "日本"
+            ]
+          },
+          " 1": {
+            "a": 7,
+            "😀": [
+              7,
+              "日本"
+            ]
+          },
+          "😀2": {
+            "Z": 8,
+            "": [
+              8,
+              "日本"
+            ]
+          },
+          "ﬁ0": {
+            " ": 9,
+            "􏿿": [
+              9,
+              "日本"
+            ]
+          },
+          "a1": {
+            "日本": 10,
+            "ﬁ": [
+              10,
+              "日本"
+            ]
+          }
+        },
+        "signature": "wI2rJwuYfx2c/GDEQ3q54h04hIAK1Bb/Bh1TLHqpW4XoH2w7J4zOoY0ZcevoVNrs2i9rQf8eYjPHqSDW2i6dCQ=="
+      },
+      {
+        "id": "721d11db-df85-44b2-825c-ef90b9848732",
+        "sequence": 18,
+        "occurred_at": "2026-12-22T20:17:17.008Z",
         "kind": "mission.end",
         "payload": {
           "ok": true,
           "empty": {}
         },
-        "signature": "nAflx9DFM9K2ySsCEPaa7CFTEdolCc5RSW142DP3RyeY+Ssdzy+VBkXOXUzfPZRfVQjY4E95zeg+Bb4Sh7XvDg=="
+        "signature": "wJwFrtBHu4WqRxcVXLryEMdYdfbjcDwpySf9qeJ9rproMK46ZMb9lF33prn+y5pafa1JWrCrMy1hUmX5ikt5CQ=="
       }
     ],
-    "merkle_root": "11ad0acdfb73c397a157d4e0866fd2ce02f147bac3febf65bdda056fcc5391af",
-    "event_count": 5,
+    "merkle_root": "dab5e70208d608cb39401716d33048f995aad0f49684bc88a46be1aae5b712ad",
+    "event_count": 16,
     "first_sequence": 3,
-    "last_sequence": 7,
+    "last_sequence": 18,
     "signature": {
       "alg": "Ed25519",
-      "did": "did:mp:9e1f3718a6734d945c7553e58cc42b44",
-      "public_key": "302a300506032b657003210035d57cecb87715be1eb60bec79b2afa17f7e90785eef6f5a1fc94cd095f23770",
-      "value": "7GrstelBqgZIs4xcz5aCtEBsJujpTpZXgxWbn8Cs/R05moCH6kmUdd7EDT2zlIrZl0RIjQk6ISMPTPwNi+UlCg=="
+      "did": "did:mp:ad348d92ebe075523215e8b4221a95b0",
+      "public_key": "302a300506032b657003210060f53a076f61ad2881d67d79cddf3526c08573d88ed4d358836474ad307385fd",
+      "value": "DP1plAkJv+wp0npA6sMn5QyHNzkHmnXdMIFFP3syLKB5M44MX+0oNreT+qrA+q/oIviLJomJjDQvWlh1R69DAQ=="
     }
   }
 }

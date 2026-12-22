@@ -149,13 +149,21 @@ export class AuditChain {
     }
   }
 
+  /**
+   * Append an event. The payload is copied through JSON (so what is hashed is
+   * exactly what a JSON transport carries — a `Date` becomes its ISO string,
+   * `undefined` fields drop) and the stored event is deep-frozen, so neither
+   * the caller's object nor `events()` can drift from the cached leaf hash.
+   * The sequence number is consumed only after signing (and, with `strict`,
+   * the disk append) succeed, so a throwing signer never leaves a gap.
+   */
   emit(kind: string, payload: Record<string, unknown>, parent_id?: string): ChainEvent {
     const draft: ChainEvent = {
       id: randomUUID(),
-      sequence: this.nextSequence++,
+      sequence: this.nextSequence,
       occurred_at: new Date().toISOString(),
       kind,
-      payload,
+      payload: payload === undefined ? payload : (JSON.parse(JSON.stringify(payload)) as Record<string, unknown>),
       ...(parent_id ? { parent_id } : {}),
     };
     if (this.opts.signer) {
@@ -171,16 +179,15 @@ export class AuditChain {
       try {
         appendFileSync(this.opts.path, JSON.stringify(draft) + "\n");
       } catch (err) {
-        if (this.opts.strict) {
-          this.nextSequence--;
-          throw err;
-        }
+        if (this.opts.strict) throw err;
         console.warn(
           "[mnemopay/governance/audit-chain] disk append failed:",
           (err as Error).message,
         );
       }
     }
+    deepFreeze(draft);
+    this.nextSequence++;
     this._leafHashes.push(leaf);
     this._events.push(draft);
     return draft;
@@ -221,8 +228,13 @@ export class AuditChain {
    * changing the chain if any event fails.
    */
   replay(events: readonly ChainEvent[], opts: Omit<RestoreOptions, "expectedRoot"> = {}): void {
+    if (opts.requireSignatures && !opts.verifyEventSignature) {
+      // Previously accepted unsigned events silently: "require" with no way to check is a caller bug.
+      throw new Error("AuditChain.replay: requireSignatures needs verifyEventSignature");
+    }
     const seen = new Set(this._events.map((e) => e.id));
     const leaves: Buffer[] = [];
+    const copies: ChainEvent[] = [];
     let expected = this.nextSequence;
     events.forEach((ev, i) => {
       if (
@@ -248,11 +260,13 @@ export class AuditChain {
         }
       }
       seen.add(ev.id);
-      leaves.push(leafHash(canonicalize(ev)));
+      const copy = deepFreeze(JSON.parse(JSON.stringify(ev)) as ChainEvent);
+      copies.push(copy);
+      leaves.push(leafHash(canonicalize(copy)));
       expected++;
     });
-    for (let i = 0; i < events.length; i++) {
-      this._events.push(events[i]!);
+    for (let i = 0; i < copies.length; i++) {
+      this._events.push(copies[i]!);
       this._leafHashes.push(leaves[i]!);
     }
     this.nextSequence = expected;
@@ -506,8 +520,10 @@ export interface VerifyBundleOptions {
   requireSignatures?: boolean;
   /**
    * Accept only these signers — each entry a `did:mp:` DID or an SPKI-DER hex
-   * public key. Without it a valid signature only proves *some* key signed;
-   * the result then warns `signer not pinned`.
+   * public key. Passing it (even `[]`) implies `requireSignatures: true`, so a
+   * stripped signature or a v1 relabel cannot bypass the pin. Without it a
+   * valid signature only proves *some* key signed; the result then warns
+   * `signer not pinned`.
    */
   trustedSigners?: readonly string[];
 }
@@ -569,6 +585,14 @@ function fail(
   };
 }
 
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 function isSafeInt(x: unknown): x is number {
   return typeof x === "number" && Number.isSafeInteger(x);
 }
@@ -605,11 +629,19 @@ export function verifyBundle(bundle: ChainBundle, options: VerifyBundleOptions =
   const format: BundleFormat = version === 2 ? "v2" : "legacy-v1";
   const events = bundle.events;
 
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i] as unknown;
+    if (!ev || typeof ev !== "object" || Array.isArray(ev)) return fail("malformed_bundle", warnings, format, i);
+  }
   const gap = contiguityError(events);
   if (gap !== null) return fail("sequence_not_contiguous", warnings, format, gap);
 
   let signed = false;
   let signer: Did | undefined;
+  // Pinning a signer only makes sense if a signature is required: otherwise an
+  // attacker just strips the signature (or relabels the bundle v1) and the
+  // pin is never consulted. trustedSigners therefore implies requireSignatures.
+  const requireSignatures = options.requireSignatures === true || options.trustedSigners !== undefined;
 
   if (bundle.version === 2) {
     const first = events.length ? events[0]!.sequence : null;
@@ -643,14 +675,14 @@ export function verifyBundle(bundle: ChainBundle, options: VerifyBundleOptions =
       signed = true;
       signer = sig.did;
       warnings.push(WARN_UNANCHORED);
-    } else if (options.requireSignatures) {
+    } else if (requireSignatures) {
       return fail("missing_bundle_signature", warnings, format);
     } else {
       warnings.push(WARN_UNSIGNED);
     }
   } else {
     if (legacyV1Root(events) !== bundle.merkle_root) return fail("root_mismatch", [WARN_LEGACY], format);
-    if (options.requireSignatures) return fail("missing_bundle_signature", [WARN_LEGACY], format);
+    if (requireSignatures) return fail("missing_bundle_signature", [WARN_LEGACY], format);
     warnings.push(WARN_LEGACY, WARN_UNSIGNED);
   }
 
@@ -659,7 +691,7 @@ export function verifyBundle(bundle: ChainBundle, options: VerifyBundleOptions =
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       if (!ev.signature) {
-        if (options.requireSignatures) return fail("missing_event_signature", warnings, format, i);
+        if (requireSignatures) return fail("missing_event_signature", warnings, format, i);
         unsignedEvents++;
         continue;
       }

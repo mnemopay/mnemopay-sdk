@@ -16,10 +16,20 @@
  *
  * Fails closed: a budget that is not a finite number >= 0 is refused before
  * anything is reserved, and a `spentUsd` that is not a finite number >= 0 is
- * never settled (status=error, hold released).
+ * never settled (status=error, hold released). The charter is snapshotted
+ * before reserve(); `agents.run()` receives a deep-frozen copy, so the agent
+ * cannot change the budget it is checked against.
  */
 
 import { charterBudgetError, isValidUsdAmount, type Charter } from "./charter.js";
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v);
+    Object.freeze(value);
+  }
+  return value;
+}
 
 export interface MissionResult {
   charterName: string;
@@ -48,8 +58,9 @@ export interface MissionContext {
 
 export async function runMission(ctx: MissionContext): Promise<MissionResult> {
   const startedAt = new Date().toISOString();
+  const charterName = ctx.charter?.name;
   const errorResult = (error: string): MissionResult => ({
-    charterName: ctx.charter.name,
+    charterName,
     status: "error",
     spentUsd: 0,
     outputs: [],
@@ -59,19 +70,32 @@ export async function runMission(ctx: MissionContext): Promise<MissionResult> {
     error,
   });
 
-  ctx.audit.record("mission.start", { charter: ctx.charter.name, budget: ctx.charter.budget });
+  // Snapshot the charter: the agent gets a deep-frozen copy, and every budget
+  // decision uses the value read here, before reserve(). Previously the agent
+  // received the live object and could set budget.maxUsd = NaN mid-run.
+  let charter: Charter;
+  try {
+    charter = deepFreeze(structuredClone(ctx.charter));
+  } catch (e) {
+    const msg = `charter could not be snapshotted: ${(e as Error).message}`;
+    ctx.audit.record("mission.rejected", { reason: msg });
+    return errorResult(msg);
+  }
+
+  ctx.audit.record("mission.start", { charter: charter.name, budget: charter.budget });
 
   // Fail closed before reserving anything: NaN/negative/Infinity budgets
   // used to sail through and settle whatever the agent reported.
-  const budgetError = charterBudgetError(ctx.charter.budget);
+  const budgetError = charterBudgetError(charter.budget);
   if (budgetError) {
     ctx.audit.record("mission.rejected", { reason: budgetError });
     return errorResult(budgetError);
   }
+  const maxUsd = charter.budget.maxUsd;
   if (ctx.signal?.aborted) throw new Error("Mission aborted");
 
-  const hold = await ctx.payments.reserve(ctx.charter.budget.maxUsd);
-  ctx.audit.record("budget.reserved", { holdId: hold.holdId, maxUsd: ctx.charter.budget.maxUsd });
+  const hold = await ctx.payments.reserve(maxUsd);
+  ctx.audit.record("budget.reserved", { holdId: hold.holdId, maxUsd });
   if (ctx.signal?.aborted) {
     // Previously threw here with the hold still outstanding.
     ctx.audit.record("mission.aborted", { holdId: hold.holdId });
@@ -81,27 +105,28 @@ export async function runMission(ctx: MissionContext): Promise<MissionResult> {
 
   let result;
   try {
-    result = await ctx.agents.run(ctx.charter, ctx.signal);
+    result = await ctx.agents.run(charter, ctx.signal);
   } catch (e) {
     ctx.audit.record("mission.error", { error: (e as Error).message });
     await ctx.payments.release?.(hold.holdId);
     return errorResult((e as Error).message);
   }
 
-  const spent = result?.spentUsd;
-  if (!isValidUsdAmount(spent)) {
+  const reported = result?.spentUsd;
+  if (!isValidUsdAmount(reported)) {
     // Never settle NaN / negative / Infinity / non-number spend.
-    const msg = `agent reported invalid spentUsd: ${String(spent)}`;
-    ctx.audit.record("mission.error", { error: msg, reportedSpentUsd: String(spent) });
+    const msg = `agent reported invalid spentUsd: ${String(reported)}`;
+    ctx.audit.record("mission.error", { error: msg, reportedSpentUsd: String(reported) });
     await ctx.payments.release?.(hold.holdId);
     return errorResult(msg);
   }
+  const spent = reported === 0 ? 0 : reported; // normalise -0
 
-  if (spent > ctx.charter.budget.maxUsd) {
-    ctx.audit.record("budget.exceeded", { spentUsd: spent, maxUsd: ctx.charter.budget.maxUsd });
+  if (spent > maxUsd) {
+    ctx.audit.record("budget.exceeded", { spentUsd: spent, maxUsd });
     await ctx.payments.release?.(hold.holdId);
     return {
-      charterName: ctx.charter.name,
+      charterName,
       status: "halted",
       spentUsd: spent,
       outputs: result.outputs,
@@ -126,7 +151,7 @@ export async function runMission(ctx: MissionContext): Promise<MissionResult> {
   }
   ctx.audit.record("mission.complete", { outputs: result.outputs.length, spentUsd: spent });
   return {
-    charterName: ctx.charter.name,
+    charterName,
     status: "ok",
     spentUsd: spent,
     outputs: result.outputs,

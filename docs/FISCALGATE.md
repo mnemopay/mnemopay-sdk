@@ -86,7 +86,7 @@ What happens on each status:
 | `error`   | `release()` | Agent loop threw, or reported a `spentUsd` that is not a finite number `>= 0` |
 | `error`   | none        | Budget invalid (NaN / negative / Infinity) — refused before `reserve()` |
 
-An `AbortSignal` that fires after `reserve()` releases the hold and then throws `Mission aborted`. No matter the path, the hold is resolved — no leaked reservations. The Merkle audit chain records `mission.start`, `budget.reserved`, `mission.complete` or `budget.exceeded` or `mission.error`, plus whatever events your agent loop emits via `audit.record(...)`.
+An `AbortSignal` that fires after `reserve()` releases the hold and then throws `Mission aborted`; a `settle()` that throws triggers a best-effort `release()` before the error is rethrown. On every path `runMission` controls, it calls `settle()` or `release()` — but `release` is optional in `MissionContext.payments`, and a `release()` that itself fails is not retried, so a hold can still be left outstanding if your adapter omits `release` or it throws. The agent receives a deep-frozen copy of the charter, and budget checks use the `maxUsd` read before `reserve()`. The Merkle audit chain records `mission.start`, `budget.reserved`, `mission.complete` or `budget.exceeded` or `mission.error`, plus whatever events your agent loop emits via `audit.record(...)`.
 
 ---
 

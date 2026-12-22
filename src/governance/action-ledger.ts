@@ -112,6 +112,12 @@ export class ActionLedger {
     return this.chain;
   }
 
+  // Every mutator emits the chain event FIRST and changes in-memory state only
+  // after the emit succeeded. With a strict (fail-closed) chain, a failed
+  // append therefore leaves the action exactly as it was, so the caller can
+  // retry; previously the status changed with no event on the chain and the
+  // terminal-state guard then blocked the retry.
+
   begin(input: BeginActionInput): AgentActionRecord {
     const rec: AgentActionRecord = {
       id: randomUUID(),
@@ -128,7 +134,6 @@ export class ActionLedger {
       cost_usd: 0,
       started_at: new Date().toISOString(),
     };
-    this.actions.set(rec.id, rec);
     this.chain.emit(`${EVENT_PREFIX}begin`, {
       action_id: rec.id,
       agent_id: rec.agent_id,
@@ -136,66 +141,75 @@ export class ActionLedger {
       plan: rec.plan,
       risk: rec.risk,
     });
+    this.actions.set(rec.id, rec);
     return rec;
   }
 
-  /** Append usage onto an in-flight action (dedupes arrays, adds cost). */
+  /**
+   * Append usage onto an in-flight action (dedupes arrays, adds cost).
+   * `cost_usd` must be a finite number >= 0 and must keep the running total
+   * finite; `null`/`undefined` mean "no cost change" (as before).
+   */
   update(actionId: string, patch: ActionUpdate): AgentActionRecord {
     const rec = this.requireOpen(actionId, "update");
-    if (patch.cost_usd !== undefined) {
+    const cost = patch.cost_usd as number | null | undefined;
+    let newCost = rec.cost_usd;
+    if (cost !== undefined && cost !== null) {
       // NaN/negative/Infinity used to poison cost_usd permanently (NaN + x = NaN).
-      if (typeof patch.cost_usd !== "number" || !Number.isFinite(patch.cost_usd) || patch.cost_usd < 0) {
-        throw new RangeError(
-          `action-ledger: cost_usd must be a finite number >= 0 (got ${String(patch.cost_usd)})`,
-        );
+      if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) {
+        throw new RangeError(`action-ledger: cost_usd must be a finite number >= 0 (got ${String(cost)})`);
+      }
+      newCost = rec.cost_usd + cost;
+      if (!Number.isFinite(newCost)) {
+        throw new RangeError(`action-ledger: cost_usd running total would overflow (${rec.cost_usd} + ${cost})`);
       }
     }
+    this.chain.emit(`${EVENT_PREFIX}update`, { action_id: actionId, ...patch });
     if (patch.tools_used) rec.tools_used = dedupe([...rec.tools_used, ...patch.tools_used]);
     if (patch.memories_used) rec.memories_used = dedupe([...rec.memories_used, ...patch.memories_used]);
     if (patch.files_accessed) rec.files_accessed = dedupe([...rec.files_accessed, ...patch.files_accessed]);
     if (patch.sites_visited) rec.sites_visited = dedupe([...rec.sites_visited, ...patch.sites_visited]);
-    if (patch.cost_usd !== undefined) rec.cost_usd += patch.cost_usd;
+    rec.cost_usd = newCost;
     if (patch.plan) rec.plan = patch.plan;
     if (patch.rollback) rec.rollback = patch.rollback;
-    this.chain.emit(`${EVENT_PREFIX}update`, { action_id: actionId, ...patch });
     return rec;
   }
 
   /** Record that this action opened an approval request and is now waiting. */
   awaitApproval(actionId: string, approval_id: string): AgentActionRecord {
     const rec = this.requireOpen(actionId, "awaitApproval");
+    this.chain.emit(`${EVENT_PREFIX}approval.requested`, { action_id: actionId, approval_id });
     rec.status = "awaiting_approval";
     rec.approvals.push({ approval_id, status: "pending" });
-    this.chain.emit(`${EVENT_PREFIX}approval.requested`, { action_id: actionId, approval_id });
     return rec;
   }
 
-  /** Record the decision on a previously-requested approval. */
+  /** Record the decision on a previously-requested approval. Refused once the action is terminal. */
   resolveApproval(
     actionId: string,
     approval_id: string,
     status: "approved" | "rejected" | "expired",
     decided_by?: string,
   ): AgentActionRecord {
-    const rec = this.require(actionId);
-    const ap = rec.approvals.find((a) => a.approval_id === approval_id);
-    if (ap) {
-      ap.status = status;
-      if (decided_by) ap.decided_by = decided_by;
-    }
+    const rec = this.requireOpen(actionId, "resolveApproval");
     this.chain.emit(`${EVENT_PREFIX}approval.resolved`, {
       action_id: actionId,
       approval_id,
       status,
       decided_by,
     });
+    const ap = rec.approvals.find((a) => a.approval_id === approval_id);
+    if (ap) {
+      ap.status = status;
+      if (decided_by) ap.decided_by = decided_by;
+    }
     return rec;
   }
 
   markExecuting(actionId: string): AgentActionRecord {
     const rec = this.requireOpen(actionId, "markExecuting");
-    rec.status = "executing";
     this.chain.emit(`${EVENT_PREFIX}executing`, { action_id: actionId });
+    rec.status = "executing";
     return rec;
   }
 
@@ -229,10 +243,6 @@ export class ActionLedger {
         `action-ledger: ${actionId} is already in terminal status "${rec.status}"; cannot move to "${status}"`,
       );
     }
-    rec.status = status;
-    if (fields.result != null) rec.result = fields.result;
-    if (fields.error != null) rec.error = fields.error;
-    rec.ended_at = new Date().toISOString();
     this.chain.emit(`${EVENT_PREFIX}end`, {
       action_id: actionId,
       status,
@@ -240,6 +250,10 @@ export class ActionLedger {
       error: fields.error,
       cost_usd: rec.cost_usd,
     });
+    rec.status = status;
+    if (fields.result != null) rec.result = fields.result;
+    if (fields.error != null) rec.error = fields.error;
+    rec.ended_at = new Date().toISOString();
     return rec;
   }
 
