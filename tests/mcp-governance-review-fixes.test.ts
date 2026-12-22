@@ -28,6 +28,8 @@ import {
 } from "../src/mcp/server.js";
 import { GovernanceStore, tenantDirName } from "../src/mcp/governance-store.js";
 import { MnemoPayLite } from "../src/index.js";
+import { AuditChain, signBundle } from "../src/governance/audit-chain.js";
+import { mintDid } from "../src/identity/did.js";
 
 const FRAUD = {
   maxChargesPerMinute: 9999, maxChargesPerHour: 9999, maxChargesPerDay: 9999,
@@ -216,7 +218,47 @@ describe("tool descriptions are accurate about what verification proves", () => 
     const exp = tools.find((t) => t.name === "audit_bundle_export").description;
     const ver = tools.find((t) => t.name === "audit_bundle_verify").description;
     for (const d of [exp, ver]) expect(d).not.toMatch(/altered, removed, or reordered/);
-    expect(exp).toMatch(/unsigned/i);
+    expect(exp).toMatch(/signed/i);
+    expect(exp).toMatch(/does not protect|not prove completeness/i);
     expect(ver).toMatch(/cannot detect/i);
+  });
+});
+
+describe("signed MCP exports (bundle v2)", () => {
+  it("exports are signed with a key persisted per tenant and verify pins that signer", async () => {
+    const root = path.join(dir, "governance");
+    configureGovernancePersistence(root);
+    const a = mk("tenant-a");
+    for (const usd of [1, 2, 3]) await executeTool(a, "policy_evaluate", { kind: "payment", target: "vendor", estimatedUsd: usd });
+    const bundle = JSON.parse(await executeTool(a, "audit_bundle_export", {}));
+    expect(bundle.version).toBe(2);
+    expect(bundle.signature?.did).toMatch(/^did:mp:/);
+    const ok = JSON.parse(await executeTool(a, "audit_bundle_verify", { bundle }));
+    expect(ok).toMatchObject({ ok: true, signed: true, signer: bundle.signature.did });
+
+    // Same key after a restart.
+    _resetTenantGovernanceForTests();
+    const again = JSON.parse(await executeTool(a, "audit_bundle_export", {}));
+    expect(again.signature.did).toBe(bundle.signature.did);
+    expect(JSON.stringify(again)).not.toMatch(/privateKey/);
+
+    // Drop the last event and re-root it: unsigned copy fails the pinned verify.
+    const truncated = AuditChain.restore(bundle.events.slice(0, -1)).toBundle();
+    expect(JSON.parse(await executeTool(a, "audit_bundle_verify", { bundle: truncated }))).toMatchObject({ ok: false, reason: "missing_bundle_signature" });
+    // Re-signed with someone else's key: fails as untrusted.
+    const other = mintDid();
+    const resigned = signBundle(truncated, { did: other.did, privateKey: other.privateKey, publicKey: other.publicKey });
+    expect(JSON.parse(await executeTool(a, "audit_bundle_verify", { bundle: resigned }))).toMatchObject({ ok: false, reason: "untrusted_signer" });
+  });
+
+  it("without durable governance the export is unsigned and says so", async () => {
+    const a = mk("tenant-a");
+    await executeTool(a, "policy_evaluate", { kind: "tool_call", target: "search" });
+    const bundle = JSON.parse(await executeTool(a, "audit_bundle_export", {}));
+    expect(bundle.signature).toBeUndefined();
+    const res = JSON.parse(await executeTool(a, "audit_bundle_verify", { bundle }));
+    expect(res.ok).toBe(true);
+    expect(res.signed).toBe(false);
+    expect(res.warnings.join(" ")).toMatch(/UNSIGNED/);
   });
 });

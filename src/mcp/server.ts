@@ -1567,7 +1567,7 @@ const TOOL_DEFS = [
   },
   {
     name: "audit_bundle_export",
-    description: "Export everything recorded so far (policy verdicts, enforcement decisions, executed side effects, action records) as an unsigned, Merkle-rooted audit bundle, shaped for Article 12-style record keeping. Unsigned means: it shows the events are consistent with its root, but whoever holds it can edit events and recompute the root, and events cut from the end are not detectable without a signature or external anchor. audit_bundle_verify checks it.",
+    description: "Export everything recorded so far (policy verdicts, enforcement decisions, executed side effects, action records) as a v2 audit bundle (RFC 6962 Merkle root, event count, first/last sequence), shaped for Article 12-style record keeping. With durable governance (the default for the server) the bundle is signed with this installation's Ed25519 key (signature.did): edits, drops, appends or truncation after export are then detectable by audit_bundle_verify. The key is stored next to the chain, so the signature does not protect against someone who can write the governance directory, and it does not prove completeness without an external anchor. With MNEMOPAY_GOVERNANCE_PERSIST=0 the bundle is unsigned and proves internal consistency only.",
     inputSchema: {
       type: "object" as const,
       properties: { meta: { type: "object", description: "Optional bundle metadata" } },
@@ -1575,10 +1575,17 @@ const TOOL_DEFS = [
   },
   {
     name: "audit_bundle_verify",
-    description: "Verify an exported audit bundle: recomputes the Merkle root over its events (and checks event signatures when present). Returns { ok: true } or { ok: false, reason }. Detects events altered after export when the root was left as exported; it cannot detect a bundle whose root was recomputed by whoever edited it, or events cut from the end, unless the bundle is signed or anchored externally.",
+    description: "Verify an audit bundle (v2, or legacy v1): sequence contiguity, event count, RFC 6962 Merkle root, and the Ed25519 bundle signature. By default the signer is pinned to this server's own export key, so a bundle whose events were edited, dropped, appended or cut from the end -- and then re-rooted, re-signed with another key, or stripped of its signature -- fails. Returns { ok, format, signed, signer, warnings } or { ok: false, reason }. It cannot detect a bundle re-signed with this server's own key (the key lives in its governance directory) and does not prove the bundle is the latest or complete history without an external anchor. Pass trustedSigners to check a bundle from another installation.",
     inputSchema: {
       type: "object" as const,
-      properties: { bundle: { type: "object", description: "Bundle returned by audit_bundle_export" } },
+      properties: {
+        bundle: { type: "object", description: "Bundle returned by audit_bundle_export" },
+        trustedSigners: {
+          type: "array",
+          items: { type: "string" },
+          description: "Accepted signers (did:mp DIDs or SPKI hex public keys); defaults to this server's export key. Any list requires a signature.",
+        },
+      },
       required: ["bundle"],
     },
   },
@@ -1958,15 +1965,21 @@ const OUTPUT_SCHEMAS: Record<string, Record<string, unknown>> = {
       meta: { type: "object", description: "Caller-supplied metadata" },
       events: { type: "array", description: "Audit events in sequence order", items: { type: "object" } },
       merkle_root: { type: "string", description: "Merkle root over the events" },
+      event_count: { type: "number", description: "Number of events (v2)" },
+      signature: { type: "object", description: "Ed25519 bundle signature { alg, did, public_key, value } when signed" },
     },
     required: ["events", "merkle_root"],
   },
   audit_bundle_verify: {
     type: "object",
     properties: {
-      ok: { type: "boolean", description: "True when the bundle's root matches its events" },
-      reason: { type: "string", description: "Why verification failed" },
+      ok: { type: "boolean", description: "True when every requested check passed" },
+      reason: { type: "string", description: "Why verification failed (e.g. root_mismatch, untrusted_signer, missing_bundle_signature)" },
       index: { type: "number", description: "Index of the failing event, when known" },
+      format: { type: "string", description: "v2 or legacy-v1" },
+      signed: { type: "boolean", description: "True only when a bundle-level Ed25519 signature verified" },
+      signer: { type: "string", description: "Signer DID when signed" },
+      warnings: { type: "array", items: { type: "string" }, description: "What ok:true does not prove" },
     },
     required: ["ok"],
   },
@@ -2940,7 +2953,13 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
     }
 
     case "audit_bundle_verify": {
-      return JSON.stringify(verifyBundle(args.bundle as ChainBundle), null, 2);
+      // Pin the signer: by default this tenant's own export key (so a re-signed or
+      // signature-stripped bundle fails); an explicit trustedSigners list overrides.
+      // With no durable store (in-memory mode) there is no key to pin.
+      const pinned = Array.isArray(args.trustedSigners)
+        ? (args.trustedSigners as unknown[]).filter((x): x is string => typeof x === "string")
+        : gov.store ? [gov.store.signerDid] : undefined;
+      return JSON.stringify(verifyBundle(args.bundle as ChainBundle, pinned ? { trustedSigners: pinned } : {}), null, 2);
     }
 
     case "identity_create": {
@@ -4083,6 +4102,9 @@ export async function startServer(): Promise<void> {
     }
     if (bootGov.loadErrorCode === "locked") {
       console.error(`[mnemopay-mcp] WARNING: ${bootGov.loadError} Governance and side-effect tools will refuse in this process.`);
+    }
+    if (bootGov.store) {
+      console.error(`[mnemopay-mcp] audit bundles for ${tenantIdOf(agent)} are signed by ${bootGov.store.signerDid} (pin this DID when verifying)`);
     }
     if (bootGov.store?.recovered) {
       console.error(`[mnemopay-mcp] WARNING: audit chain tail was recovered after an unclean shutdown (recorded on the chain as audit.recovered): ${JSON.stringify(bootGov.store.recovered)}`);

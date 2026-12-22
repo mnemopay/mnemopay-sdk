@@ -30,24 +30,32 @@
  *
  * Verification (on load and on every sync):
  *   - every line parses, sequences are contiguous from 0, ids are unique;
- *   - each event's running hash matches chain.log (an edited, reordered or deleted
- *     event fails -> refuse to load);
+ *   - each event's running hash matches chain.log (an edited, reordered or replaced
+ *     event inside the acknowledged chain fails -> refuse to load);
  *   - a difference ONLY at the tail (a writer that crashed or lost power between the
- *     two appends, or mid-line) is recovered and recorded on the chain as an
- *     `audit.recovered` event, never silently accepted.
+ *     two appends, or mid-line -- or someone appending/deleting tail lines, which
+ *     looks the same) is recovered and recorded on the chain as an
+ *     `audit.recovered` event, never silently accepted; the server then refuses to
+ *     take the policy from the chain until an approver sets it again.
+ * Restoring goes through AuditChain.replay() (public, verifying, all-or-nothing).
  *
- * Limits (stated, not hidden): there is no key, so whoever can write these files
- * can rewrite both consistently; consistent truncation of both files is not
- * detectable without an external anchor. This store detects accidental corruption
- * and naive edits and makes the restart behaviour honest; signing/anchoring is a
- * separate concern of the governance module.
+ * Signing: `<tenant>/signing-key.json` holds an Ed25519 did:mp key (minted on
+ * first use) that signs every exported bundle, so edits/truncation AFTER export
+ * are detectable when the verifier pins that DID.
+ *
+ * Limits (stated, not hidden): the signing key and both files live in the same
+ * directory, so whoever can write that directory can rewrite everything and
+ * re-sign consistently; consistent truncation before export is not detectable
+ * without an external anchor. This store detects accidental corruption and naive
+ * edits and makes the restart behaviour honest.
  */
 
 import * as fs from "fs";
 import * as path from "path";
 import { createHash } from "crypto";
-import { AuditChain, canonicalize, sha256Hex, verifyBundle } from "../governance/audit-chain.js";
-import type { ChainEvent } from "../governance/audit-chain.js";
+import { AuditChain, canonicalize, sha256Hex } from "../governance/audit-chain.js";
+import type { BundleSigningKey, ChainEvent } from "../governance/audit-chain.js";
+import { isDid, mintDid, publicKeyMatchesDid } from "../identity/did.js";
 
 const GENESIS = "0".repeat(64);
 /** A lock older than this is stale even if its pid looks alive (pid reuse, hung writer). */
@@ -215,25 +223,38 @@ function fail(message: string): never {
   throw new GovernanceStoreError(`audit chain verification failed: ${message}`, "verification_failed");
 }
 
-interface ChainInternals { _events: ChainEvent[]; _leafHashes: string[]; nextSequence: number }
-
 /**
- * AuditChain has no public "restore/append existing events" API, so events read
- * from disk are added through its private fields. Guarded: if those fields are not
- * what we expect (AuditChain internals changed), loading refuses (fail closed),
- * and the restored chain is re-checked with the public verifyBundle().
+ * The tenant's bundle-signing key: an Ed25519 `did:mp` key minted on first use
+ * and kept in `<tenant dir>/signing-key.json` (mode 0600 where the OS honours it).
+ * Every MCP audit export is signed with it, so a bundle can be checked against
+ * this installation's DID. It lives next to the chain, so it proves "exported by
+ * this installation and not altered since" -- not protection against someone who
+ * can read and write the governance directory. Never logged or exported.
+ * Called with the store lock held, so concurrent processes agree on one key.
  */
-function internalsOf(chain: AuditChain): ChainInternals {
-  const c = chain as unknown as Partial<ChainInternals>;
-  if (!Array.isArray(c._events) || !Array.isArray(c._leafHashes) || typeof c.nextSequence !== "number") {
-    fail("AuditChain internals changed; cannot restore the persisted chain");
+function loadOrCreateSigningKey(file: string): BundleSigningKey {
+  if (fs.existsSync(file)) {
+    let k: Partial<BundleSigningKey> | null = null;
+    try { k = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* handled below */ }
+    if (!k || typeof k.did !== "string" || !isDid(k.did) || typeof k.privateKey !== "string" ||
+        typeof k.publicKey !== "string" || !publicKeyMatchesDid(k.did, k.publicKey)) {
+      throw new GovernanceStoreError("governance signing key file is unreadable or invalid (refusing to load)", "verification_failed");
+    }
+    return { did: k.did, privateKey: k.privateKey, publicKey: k.publicKey };
   }
-  return c as ChainInternals;
+  const minted = mintDid();
+  const key: BundleSigningKey = { did: minted.did, privateKey: minted.privateKey, publicKey: minted.publicKey };
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(key), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+  return key;
 }
 
 export class GovernanceStore {
   readonly dir: string;
   readonly chain: AuditChain;
+  /** DID whose key signs this tenant's exported bundles (pin it when verifying). */
+  readonly signerDid: string;
   /** Set when this process had to recover the stored chain at load (also recorded on the chain). */
   recovered: RecoveryNote | null = null;
   private readonly eventsFile: string;
@@ -257,7 +278,12 @@ export class GovernanceStore {
     } catch (err: any) {
       throw new GovernanceStoreError(`cannot create governance dir: ${err?.message || err}`, "io");
     }
-    this.chain = new AuditChain({ path: this.eventsFile, strict: true });
+    // Under the lock so concurrent first starts agree on one key.
+    const key = this.withLock(() => loadOrCreateSigningKey(path.join(this.dir, "signing-key.json")));
+    this.signerDid = key.did;
+    // Signs every toBundle(); stored events are restored through the public,
+    // verifying AuditChain.replay() in syncLocked (never by patching internals).
+    this.chain = new AuditChain({ path: this.eventsFile, strict: true, signingKey: key });
     this.withLock(() => this.syncLocked());
   }
 
@@ -336,9 +362,8 @@ export class GovernanceStore {
     const ch = readNewLines(this.chainFile, this.chOffset);
     if (ev.lines.length === 0 && ch.lines.length === 0 && !ev.tornTail && !ch.tornTail) return;
 
-    const internals = internalsOf(this.chain);
-    const base = internals._events.length;
-    const seen = new Set(internals._events.map((e) => e.id));
+    const base = this.chain.events().length;
+    const seen = new Set(this.chain.events().map((e) => e.id));
     const fresh: ChainEvent[] = [];
     for (let i = 0; i < ev.lines.length; i++) {
       let parsed: unknown;
@@ -374,15 +399,14 @@ export class GovernanceStore {
     const torn = ev.tornTail || ch.tornTail;
     const previousHead = acked.length ? acked[acked.length - 1]! : this.head;
 
-    // Adopt the verified events.
-    for (const e of fresh) {
-      internals._events.push(e);
-      internals._leafHashes.push(sha256Hex(canonicalize(e)));
-    }
-    internals.nextSequence = internals._events.length;
+    // Adopt the verified events through AuditChain's public, all-or-nothing
+    // replay (it re-checks shape, unique ids and contiguous sequences).
     if (fresh.length) {
-      const check = verifyBundle(this.chain.toBundle());
-      if (!check.ok) fail("restored chain does not verify");
+      try {
+        this.chain.replay(fresh);
+      } catch (err: any) {
+        fail(`replay rejected the stored events (${err?.message || err})`);
+      }
     }
     this.head = running.length ? running[running.length - 1]! : this.head;
     this.evOffset += ev.consumed;
@@ -391,7 +415,7 @@ export class GovernanceStore {
     if (unacknowledged > 0 || missing > 0 || torn) {
       // A writer died between (or during) its two appends. Rewrite both files to
       // the verified events + their hashes, then record the gap on the chain.
-      const all = internals._events;
+      const all = this.chain.events();
       let hh = GENESIS;
       const hashes = all.map((e) => (hh = sha256Hex(hh + sha256Hex(canonicalize(e)))));
       this.atomicWrite(this.eventsFile, all.map((e) => JSON.stringify(e) + "\n").join(""));
