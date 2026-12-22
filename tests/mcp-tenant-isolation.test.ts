@@ -92,7 +92,8 @@ describe("S1: capability tokens / identity / audit chain / policy are per tenant
   it("a policy set by tenant A does not apply to tenant B", async () => {
     const a = mk("tenant-a");
     const b = mk("tenant-b");
-    await executeTool(a, "policy_set", { blockTargets: ["zz_custom_target"], hardCapUsd: 1 });
+    process.env.MNEMOPAY_APPROVER_TOKEN = "human-only-secret"; // policy_set is approver-only (review G2)
+    await executeTool(a, "policy_set", { blockTargets: ["zz_custom_target"], hardCapUsd: 1, _approverToken: "human-only-secret" });
     const blockedForA = JSON.parse(await executeTool(a, "policy_evaluate", { kind: "tool_call", target: "zz_custom_target" }));
     expect(blockedForA.verdict.allowed).toBe(false);
     // Old code: one shared policy, so B was blocked by A's rule too.
