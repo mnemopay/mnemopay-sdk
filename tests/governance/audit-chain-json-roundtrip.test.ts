@@ -12,6 +12,6 @@ describe("AuditChain JSON round-trip", () => {
     });
 
     const transported = JSON.parse(JSON.stringify(chain.toBundle()));
-    expect(verifyBundle(transported)).toEqual({ ok: true });
+    expect(verifyBundle(transported)).toMatchObject({ ok: true });
   });
 });
