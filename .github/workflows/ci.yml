@@ -31,7 +31,12 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # @huggingface/transformers is a devDependency (optional peer for users), so its
+      # onnxruntime-node postinstall is no longer allowed to fail. Skip only its extra
+      # downloads (CUDA EP binaries); the CPU binaries ship inside the package.
       - run: npm ci
+        env:
+          npm_config_onnxruntime_node_install: skip
       - run: npm run lint
       # dist/ is git-ignored, and tests/no-side-effect-on-root-import.test.ts and
       # tests/examples-governance-quickstart.test.ts run the BUILT output, so a
