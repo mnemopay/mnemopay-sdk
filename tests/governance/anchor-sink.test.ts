@@ -86,13 +86,13 @@ describe("attachAnchorReference", () => {
 
   it("does NOT invalidate the merkle root — the bundle still verifies", () => {
     const bundle = sealedBundle(5);
-    expect(verifyBundle(bundle)).toEqual({ ok: true });
+    expect(verifyBundle(bundle)).toMatchObject({ ok: true });
 
     const anchored = attachAnchorReference(bundle, ref);
 
     // The root is rolled over events only, so metadata is free to grow.
     expect(anchored.merkle_root).toBe(bundle.merkle_root);
-    expect(verifyBundle(anchored)).toEqual({ ok: true });
+    expect(verifyBundle(anchored)).toMatchObject({ ok: true });
     expect(anchored.meta[ANCHOR_META_KEY]).toEqual(ref);
   });
 
@@ -100,7 +100,7 @@ describe("attachAnchorReference", () => {
     const anchored = attachAnchorReference(sealedBundle(4), ref);
     const reparsed = JSON.parse(JSON.stringify(anchored));
 
-    expect(verifyBundle(reparsed)).toEqual({ ok: true });
+    expect(verifyBundle(reparsed)).toMatchObject({ ok: true });
     expect(reparsed.meta.anchor).toEqual(ref);
   });
 
@@ -207,7 +207,7 @@ describe("seal → anchor → attach → verify, end to end", () => {
     });
 
     // Article 12 record-keeping stays intact; the anchor is extra evidence.
-    expect(verifyBundle(final)).toEqual({ ok: true });
+    expect(verifyBundle(final)).toMatchObject({ ok: true });
     expect(final.events).toHaveLength(3);
     expect(final.meta.anchor.rootCommitment).toBe(sealed.merkle_root);
   });

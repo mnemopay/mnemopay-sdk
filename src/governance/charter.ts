@@ -49,6 +49,31 @@ export interface Charter {
   };
 }
 
+/** A usable USD amount: a finite, non-negative number. NaN/±Infinity/negatives fail closed. */
+export function isValidUsdAmount(x: unknown): x is number {
+  return typeof x === "number" && Number.isFinite(x) && x >= 0;
+}
+
+/**
+ * Return a reason string when the budget is unusable, else null. `maxUsd` is
+ * required; `approvalThresholdUsd` and `perToolMaxUsd` are checked when present.
+ */
+export function charterBudgetError(budget: unknown): string | null {
+  if (!budget || typeof budget !== "object") return "charter.budget.maxUsd required";
+  const b = budget as Partial<CharterBudget>;
+  if (typeof b.maxUsd !== "number") return "charter.budget.maxUsd required";
+  if (!isValidUsdAmount(b.maxUsd)) {
+    return `charter.budget.maxUsd must be a finite number >= 0 (got ${String(b.maxUsd)})`;
+  }
+  if (b.approvalThresholdUsd !== undefined && !isValidUsdAmount(b.approvalThresholdUsd)) {
+    return `charter.budget.approvalThresholdUsd must be a finite number >= 0 (got ${String(b.approvalThresholdUsd)})`;
+  }
+  if (b.perToolMaxUsd !== undefined && !isValidUsdAmount(b.perToolMaxUsd)) {
+    return `charter.budget.perToolMaxUsd must be a finite number >= 0 (got ${String(b.perToolMaxUsd)})`;
+  }
+  return null;
+}
+
 export function validateCharter(c: unknown): Charter {
   if (!c || typeof c !== "object") {
     throw new Error("charter: not an object");
@@ -56,9 +81,8 @@ export function validateCharter(c: unknown): Charter {
   const ch = c as Partial<Charter>;
   if (!ch.name || typeof ch.name !== "string") throw new Error("charter.name required");
   if (!ch.goal || typeof ch.goal !== "string") throw new Error("charter.goal required");
-  if (!ch.budget || typeof ch.budget.maxUsd !== "number") {
-    throw new Error("charter.budget.maxUsd required");
-  }
+  const budgetError = charterBudgetError(ch.budget);
+  if (budgetError) throw new Error(budgetError);
   if (!Array.isArray(ch.agents) || ch.agents.length === 0) {
     throw new Error("charter.agents must be a non-empty array");
   }

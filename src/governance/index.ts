@@ -12,7 +12,7 @@
 export { MerkleAudit } from "./audit.js";
 export type { AuditEvent, AuditListener } from "./audit.js";
 
-export { validateCharter } from "./charter.js";
+export { validateCharter, isValidUsdAmount, charterBudgetError } from "./charter.js";
 export type { Charter, CharterBudget, CharterAgent, CharterStep, CharterRole } from "./charter.js";
 
 export { runMission } from "./runtime.js";
@@ -68,14 +68,28 @@ export type { RateCounter, RateCounterAdapter } from "./rate-counter.js";
 export {
   AuditChain,
   verifyBundle,
+  signBundle,
+  bundleSigningPayload,
+  rfc6962MerkleRoot,
+  ed25519EventSigner,
+  ed25519EventVerifier,
   canonicalize as canonicalizeJson,
   sha256Hex,
 } from "./audit-chain.js";
 export type {
   ChainEvent,
   ChainBundle,
+  ChainBundleV1,
+  ChainBundleV2,
+  BundleSignature,
+  BundleSigningKey,
+  BundleVerifyKey,
+  BundleFormat,
   ChainSinkOptions,
+  RestoreOptions,
   VerifyBundleOptions,
+  VerifyBundleResult,
+  VerifyBundleFailure,
 } from "./audit-chain.js";
 
 // On-chain anchoring seam for AuditChain bundles. Interface + mock only — an
