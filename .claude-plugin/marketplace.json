@@ -1,5 +1,6 @@
 {
   "name": "mnemopay",
+  "description": "MnemoPay: governance and audit for AI agents in Claude Code.",
   "owner": {
     "name": "Jeremiah Omiagbo",
     "url": "https://github.com/mnemopay"
