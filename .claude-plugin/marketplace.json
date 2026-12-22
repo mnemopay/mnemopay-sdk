@@ -1,0 +1,14 @@
+{
+  "name": "mnemopay",
+  "owner": {
+    "name": "Jeremiah Omiagbo",
+    "url": "https://github.com/mnemopay"
+  },
+  "plugins": [
+    {
+      "name": "mnemopay",
+      "source": "./claude-plugin",
+      "description": "Governance and audit for AI agents inside Claude Code: fail-closed policy on money-moving tools, human approvals, spend caps, signed hash-chained audit logs and Article 12-shaped evidence bundles, plus governed memory and payment rails."
+    }
+  ]
+}
