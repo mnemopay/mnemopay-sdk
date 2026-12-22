@@ -172,12 +172,17 @@ describe("failure-event webhooks fire through executeTool", { timeout: 15000 }, 
 
   let dir: string;
   let prevEnv: string | undefined;
+  let prevFx: string | undefined;
   let prevFetch: typeof globalThis.fetch | undefined;
 
   beforeEach(() => {
     dir = makeTempDir();
     prevEnv = process.env.MNEMOPAY_PERSIST_DIR;
     process.env.MNEMOPAY_PERSIST_DIR = dir;
+    // payout_create is policy-enforced; with an FX rate the small test payouts
+    // evaluate as allowed and reach the rail (without one they need approval).
+    prevFx = process.env.MNEMOPAY_PAYOUT_FX_USD;
+    process.env.MNEMOPAY_PAYOUT_FX_USD = "0.0007";
     // The MCP server starts a 2s setInterval webhook pump on first store
     // open. If a pump tick hits a real HTTP URL (example.com etc) it can
     // stall the test for the full DELIVERY_TIMEOUT_MS (10s). Stub fetch
@@ -192,6 +197,8 @@ describe("failure-event webhooks fire through executeTool", { timeout: 15000 }, 
     _resetWebhookStoreForTests();
     if (prevEnv === undefined) delete process.env.MNEMOPAY_PERSIST_DIR;
     else process.env.MNEMOPAY_PERSIST_DIR = prevEnv;
+    if (prevFx === undefined) delete process.env.MNEMOPAY_PAYOUT_FX_USD;
+    else process.env.MNEMOPAY_PAYOUT_FX_USD = prevFx;
     if (prevFetch !== undefined) (globalThis as any).fetch = prevFetch;
     try {
       fs.rmSync(dir, { recursive: true, force: true });

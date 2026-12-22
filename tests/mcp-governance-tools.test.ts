@@ -25,11 +25,18 @@ describe("MCP governance tools", () => {
   });
 
   it("sets and evaluates a policy", async () => {
+    // policy_set is approver-only (review G2); this test acts as the approver.
+    const saved = process.env.MNEMOPAY_ALLOW_SELF_APPROVAL;
+    process.env.MNEMOPAY_ALLOW_SELF_APPROVAL = "1";
+    try {
     await executeTool(agent, "policy_set", {
       approvalThresholdUsd: 50,
       hardCapUsd: 500,
       blockTargets: ["delete_account"],
     });
+    } finally {
+      if (saved === undefined) delete process.env.MNEMOPAY_ALLOW_SELF_APPROVAL; else process.env.MNEMOPAY_ALLOW_SELF_APPROVAL = saved;
+    }
 
     const approval = JSON.parse(await executeTool(agent, "policy_evaluate", {
       kind: "payment",

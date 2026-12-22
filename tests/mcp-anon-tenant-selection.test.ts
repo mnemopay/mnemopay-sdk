@@ -34,13 +34,15 @@ describe("REST: anonymous X-MnemoPay-Agent cannot reach another tenant's wallet"
   let port = 0;
   let dir = "";
   const saved: Record<string, string | undefined> = {};
-  const KEYS = ["PORT", "MNEMOPAY_PERSIST_DIR", "MNEMOPAY_MCP_TOKEN", "MNEMOPAY_ALLOW_ANON_TENANT_SELECTION", "MNEMOPAY_AGENT_ID", "REQUIRE_PORTAL_AUTH"];
+  const KEYS = ["PORT", "MNEMOPAY_TRANSPORT", "MNEMOPAY_PERSIST_DIR", "MNEMOPAY_MCP_TOKEN", "MNEMOPAY_ALLOW_ANON_TENANT_SELECTION", "MNEMOPAY_AGENT_ID", "REQUIRE_PORTAL_AUTH"];
 
   beforeAll(async () => {
     for (const k of KEYS) saved[k] = process.env[k];
     port = await new Promise<number>((res) => { const s = net.createServer().listen(0, () => { const p = (s.address() as any).port; s.close(() => res(p)); }); });
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "mnemopay-anon-"));
     process.env.PORT = String(port);
+    // PORT alone no longer switches to HTTP (review P7); ask for it explicitly.
+    process.env.MNEMOPAY_TRANSPORT = "http";
     process.env.MNEMOPAY_PERSIST_DIR = dir;
     process.env.MNEMOPAY_AGENT_ID = "boot-agent";
     delete process.env.MNEMOPAY_MCP_TOKEN;

@@ -4,6 +4,55 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+MCP server governance is now enforced and durable (review 2026-12-22, findings G1/G2/G3/G7/P6/P7).
+
+Breaking:
+- MCP `charge`, `settle`, `refund`, `shop_buy`, `shop_confirm_delivery`, `shop_checkout`, `payout_create` and
+  `charge_request` are enforced against the tenant's active policy before anything executes. A blocked call
+  is refused (error); a call that needs approval is NOT executed but queued in the existing charge_request
+  queue and returns `{ status: "pending_approval", requestId }` (previously a $200 charge ran under the
+  default "$50 needs approval" policy). With the default policy, charges above $50 are therefore queued and
+  charges above $5,000 are refused. `charge_approve` releases any queued call after re-checking the policy.
+- `shop_checkout` (total unknown up front) always needs approval. `payout_create` needs approval unless
+  `MNEMOPAY_PAYOUT_FX_USD` (USD per unit of the rail currency) is set, because policy amounts are USD.
+- MCP `policy_set` requires the approver credential (`MNEMOPAY_APPROVER_TOKEN` via `_approverToken` /
+  `X-MnemoPay-Approver-Token`, or `MNEMOPAY_ALLOW_SELF_APPROVAL=1`) for every change, loosening or
+  tightening; with neither configured it is disabled. The governed agent can no longer replace its own policy.
+- A bare `PORT` environment variable no longer switches the MCP server from stdio to HTTP. Pass `--http`
+  or set `MNEMOPAY_TRANSPORT=http` (the Dockerfile already passes `--http`).
+- `evaluateAction()`: a rule with `rate_limit` evaluated without a `rate_counter` now blocks
+  (`reason: "rate_limit_unenforceable"`) instead of being silently skipped. Callers of the EU AI Act preset
+  (which rate-limits `llm_call`) must pass a counter, as the Vercel AI middleware and the MCP server do.
+
+Added:
+- MCP server: per-tenant governance store under `<persist dir>/governance/<tenant>/` (override with
+  `MNEMOPAY_GOVERNANCE_DIR`; opt out with `MNEMOPAY_GOVERNANCE_PERSIST=0`). The audit chain is appended to
+  `events.jsonl` with a running hash in `chain.log`; the active policy is the last `policy.set` on the chain
+  (which now carries the full policy and who authorised it). Both survive restarts. Every enforcement
+  decision is recorded as `policy.enforced` (allowed / denied / queued / approved) and every side effect as
+  `tool.executed` / `tool.failed`.
+- The chain is verified when loaded: an edited, reordered or deleted event refuses to load (the server
+  refuses to start for its boot tenant; other tenants' governance tools fail closed). A tail lost to a crash
+  or power cut is recovered and recorded on the chain as `audit.recovered`. Several processes (e.g. the
+  agent's server and an approver's `--tools=hitl` server, or two MCP clients on one persist dir) can share a
+  store: appends take a short lock and each process syncs and verifies the others' events, including policy
+  changes. Limitation: there is no signing key, so someone who can write these files can rewrite them
+  consistently, and consistent truncation is not detectable without an external anchor.
+- MCP tools: every tool has a `title` and `readOnlyHint` / `destructiveHint` / `idempotentHint` /
+  `openWorldHint` annotations; every parameter has a description; `policy_evaluate`, `risk_classify`,
+  `policy_lint`, `audit_bundle_export` and `audit_bundle_verify` declare an `outputSchema` and return
+  `structuredContent`.
+
+Fixed:
+- Fail closed: if governance is unavailable, the stored policy cannot be restored, policy evaluation throws,
+  or the decision cannot be written to the audit chain, the side effect does not run.
+- `evaluateAction()` no longer counts an attempt toward a rate limit when a later rule blocks it.
+- Approval queue: removal is decided by the SQLite row, so a request can be released only once even when two
+  processes hold it; approval tools re-read the queue so requests queued by another process are visible.
+- `audit_bundle_verify` no longer claims to detect removed events; it states what it can and cannot detect.
+
 ## [1.19.1] - 2026-12-14
 
 Changed:

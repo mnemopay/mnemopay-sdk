@@ -10,7 +10,7 @@
  *   npx @mnemopay/mcp-server                         # stdio, essentials (default)
  *   npx @mnemopay/mcp-server --tools=all             # all 95 tools
  *   npx @mnemopay/mcp-server --tools=memory,wallet   # memory + wallet only
- *   npx @mnemopay/mcp-server --http --port 3200      # HTTP/SSE mode
+ *   npx @mnemopay/mcp-server --http                  # HTTP mode (port from PORT, default 3200)
  *
  * Tool groups (pass via --tools=... or MNEMOPAY_TOOLS env var):
  *   essentials  governance + memory + wallet + tx   (default — 25 tools)
@@ -41,6 +41,12 @@
  *   AGENTPAY_URL        — AgentPay API URL (production mode)
  *   MNEMO_API_KEY       — Mnemosyne API key (production mode)
  *   AGENTPAY_API_KEY    — AgentPay API key (production mode)
+ *   MNEMOPAY_TRANSPORT  — "http" to serve HTTP (same as --http). PORT alone no longer does.
+ *   MNEMOPAY_APPROVER_TOKEN — human approver credential: charge_approve/reject, shop_approve/reject,
+ *                          operator_approval_decide and policy_set (give it only to the human)
+ *   MNEMOPAY_GOVERNANCE_DIR — where per-tenant audit chains live (default <persist dir>/governance)
+ *   MNEMOPAY_GOVERNANCE_PERSIST — "0" keeps governance in memory only (evidence lost on exit)
+ *   MNEMOPAY_PAYOUT_FX_USD — USD per unit of the payout rail currency; without it payouts need approval
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -81,7 +87,8 @@ import {
   verifySpatialEvidence,
   verifyBundle,
 } from "../governance/index.js";
-import type { ChainBundle, CompiledPolicy, Policy, PolicyAction, SpatialEvidence } from "../governance/index.js";
+import type { ChainBundle, CompiledPolicy, Policy, PolicyAction, PolicyVerdict, SpatialEvidence } from "../governance/index.js";
+import { GovernanceStore, GovernanceStoreError, storeBackedChain } from "./governance-store.js";
 import { policyForSkill, runSkill } from "../skills/index.js";
 import type { MnemoSkill, SkillActRequest, SkillPermissions } from "../skills/index.js";
 import * as fs from "fs";
@@ -753,6 +760,17 @@ export function resolveToolFilter(spec: string | undefined): Set<string> {
   return allowed;
 }
 
+/**
+ * stdio unless HTTP is asked for explicitly (review P7). A bare PORT env var
+ * used to flip a stdio launch into HTTP, so any shell or PaaS exporting PORT
+ * made the MCP client hang waiting on stdio. PORT now only sets the HTTP port.
+ */
+export function resolveTransport(argv: string[], env: NodeJS.ProcessEnv): "http" | "stdio" {
+  if (argv.includes("--stdio")) return "stdio";
+  if (argv.includes("--http")) return "http";
+  return (env.MNEMOPAY_TRANSPORT || "").toLowerCase() === "http" ? "http" : "stdio";
+}
+
 function getToolFilterSpec(argv: string[]): string | undefined {
   const flagEq = argv.find(a => a.startsWith("--tools="));
   if (flagEq) return flagEq.slice("--tools=".length);
@@ -931,7 +949,7 @@ const GUIDES: Record<string, { name: string; description: string; body: string }
 
 // ─── Tool definitions ───────────────────────────────────────────────────────
 
-const TOOLS = [
+const TOOL_DEFS = [
   {
     name: "remember",
     description:
@@ -1013,7 +1031,7 @@ const TOOLS = [
   {
     name: "charge",
     description:
-      "Create an escrow charge for delivered work. Max = $500 × reputation. See mnemopay://guide/tx.",
+      "Create an escrow charge for delivered work (max $500 × reputation). Enforced against the active policy before any money moves: a charge the policy blocks is refused; one over the approval threshold is NOT executed but queued for a human (returns { status: \"pending_approval\", requestId }; the approver releases it with charge_approve). Otherwise returns { txId, amount, status }. See mnemopay://guide/tx.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1035,7 +1053,7 @@ const TOOLS = [
   {
     name: "settle",
     description:
-      "Finalize a pending escrow. Releases funds, +0.01 reputation. See mnemopay://guide/tx.",
+      "Finalize a pending escrow. Releases funds, +0.01 reputation. Checked against the active policy's target rules (block lists, rate limits) first. See mnemopay://guide/tx.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1047,7 +1065,7 @@ const TOOLS = [
   },
   {
     name: "refund",
-    description: "Refund a transaction. Docks reputation -0.05 if already settled.",
+    description: "Refund a transaction. Docks reputation -0.05 if already settled. Checked against the active policy's target rules first.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1144,7 +1162,7 @@ const TOOLS = [
   },
   {
     name: "shop_buy",
-    description: "Purchase a product. Funds held in escrow until shop_confirm_delivery.",
+    description: "Purchase a product; funds held in escrow until shop_confirm_delivery. Enforced against the active policy at the product price: blocked purchases are refused, purchases over the approval threshold are queued for a human (charge_approve) instead of executing.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1205,7 +1223,7 @@ const TOOLS = [
   },
   {
     name: "charge_request",
-    description: "Queue a charge for user approval. Finalize via charge_approve/reject.",
+    description: "Queue a charge for a human approver (charge_approve / charge_reject). Refused up front if the active policy blocks it outright.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1217,7 +1235,7 @@ const TOOLS = [
   },
   {
     name: "charge_approve",
-    description: "Approve a pending charge request and execute it.",
+    description: "Approver only (needs the approver token). Release a queued request: a charge_request, or a charge / shop_buy / shop_checkout / payout_create the policy parked for approval. The policy is re-checked first; a request it now blocks is refused and stays pending.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1228,7 +1246,7 @@ const TOOLS = [
   },
   {
     name: "charge_reject",
-    description: "Reject a pending charge request.",
+    description: "Approver only (needs the approver token). Drop a queued request; nothing executes and no money moves.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1275,7 +1293,7 @@ const TOOLS = [
   // ── Payouts (Paystack) ─────────────────────────────────────────────────────
   {
     name: "payout_create",
-    description: "Initiate a Paystack bank payout (creates recipient + transfer). Paystack rail only.",
+    description: "Initiate a Paystack bank payout (creates recipient + transfer). Paystack rail only. Enforced against the active policy; amounts are in the rail currency, so unless MNEMOPAY_PAYOUT_FX_USD gives the USD rate every payout is queued for a human (charge_approve).",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1405,7 +1423,7 @@ const TOOLS = [
   {
     name: "shop_checkout",
     description:
-      "Browser-automated checkout on a merchant URL. See mnemopay://guide/checkout for env setup.",
+      "Browser-automated checkout on a merchant URL with the configured card. The total is unknown up front, so every call is queued for a human approver (charge_approve) unless the policy blocks it outright. See mnemopay://guide/checkout for env setup.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1451,7 +1469,7 @@ const TOOLS = [
   },
   {
     name: "policy_set",
-    description: "Activate the governance policy that policy_evaluate checks against. Pass a full policy, or omit it and give approvalThresholdUsd / hardCapUsd / blockTargets to build the default risk policy. Refuses a policy that fails lint. Recorded in the audit chain.",
+    description: "Approver only: every change needs the approver token (MNEMOPAY_APPROVER_TOKEN), so the governed agent cannot loosen its own policy. Activates the policy that charge / settle / refund / shop_* / payout_create are enforced against and policy_evaluate reports on. Pass a full policy, or omit it and give approvalThresholdUsd / hardCapUsd / blockTargets to build the default risk policy. Refuses a policy that fails lint. Recorded on the audit chain (with the full policy) and restored from it on restart.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1464,7 +1482,7 @@ const TOOLS = [
   },
   {
     name: "policy_evaluate",
-    description: "Call BEFORE the agent performs a consequential action (tool call, model call, HTTP request, file write, payment). Returns a verdict: { allowed: true } | { allowed: false, reason, matched_rule } | { needs_approval: true, reason, matched_rule }, plus a risk level. Every verdict is appended to the tamper-evident audit chain. Runs locally in microseconds.",
+    description: "Dry-run check of a proposed action (tool call, model call, HTTP request, file write, payment) against the active policy. Returns a verdict: { allowed: true } | { allowed: false, reason, matched_rule } | { needs_approval: true, reason, matched_rule }, plus a risk level, and appends it to the audit chain. MnemoPay's own money-moving tools are enforced automatically; use this for actions outside this server.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -1557,7 +1575,7 @@ const TOOLS = [
   },
   {
     name: "audit_bundle_verify",
-    description: "Verify an exported audit bundle: recomputes the Merkle root over its events (and checks event signatures when present). Returns { ok: true }, or { ok: false, reason } if any event was altered, removed, or reordered.",
+    description: "Verify an exported audit bundle: recomputes the Merkle root over its events (and checks event signatures when present). Returns { ok: true } or { ok: false, reason }. Detects events altered after export when the root was left as exported; it cannot detect a bundle whose root was recomputed by whoever edited it, or events cut from the end, unless the bundle is signed or anchored externally.",
     inputSchema: {
       type: "object" as const,
       properties: { bundle: { type: "object", description: "Bundle returned by audit_bundle_export" } },
@@ -1784,9 +1802,372 @@ const TOOLS = [
   { name: "operator_activity", description: "List Agent OS operator activity.", inputSchema: { type: "object" as const, properties: { limit: { type: "integer", minimum: 1, maximum: 1000 }, processId: { type: "string" } } } },
 ];
 
+// ─── Tool metadata: titles + MCP annotations + output schemas (review #9) ──────
+// Annotations are hints for clients (e.g. confirm before destructive calls);
+// enforcement does not depend on them. openWorldHint marks tools that reach an
+// external system (payment rail, merchant, gateway, webhook target).
+
+interface ToolHints {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+}
+const READ: ToolHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
+const ADD: ToolHints = { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
+const ADD_IDEMPOTENT: ToolHints = { readOnlyHint: false, destructiveHint: false, idempotentHint: true };
+const DESTROY: ToolHints = { readOnlyHint: false, destructiveHint: true, idempotentHint: false };
+const DESTROY_IDEMPOTENT: ToolHints = { readOnlyHint: false, destructiveHint: true, idempotentHint: true };
+
+/** name -> [title, hints, openWorld] */
+export const TOOL_META: Record<string, [string, ToolHints, boolean]> = {
+  remember: ["Remember a fact", ADD, false],
+  recall: ["Recall memories", READ, false],
+  forget: ["Delete a memory", DESTROY_IDEMPOTENT, false],
+  reinforce: ["Reinforce a memory", ADD, false],
+  consolidate: ["Prune stale memories", DESTROY, false],
+  charge: ["Charge (policy-enforced)", DESTROY, true],
+  settle: ["Settle an escrow charge", DESTROY, true],
+  refund: ["Refund a transaction", DESTROY, true],
+  balance: ["Wallet balance", READ, false],
+  profile: ["Agent profile", READ, false],
+  logs: ["Audit log lines", READ, false],
+  history: ["Transaction history", READ, false],
+  reputation: ["Reputation report", READ, false],
+  dispute: ["Dispute a transaction", DESTROY, true],
+  fraud_stats: ["Fraud statistics", READ, false],
+  shop_set_mandate: ["Set shopping mandate", DESTROY_IDEMPOTENT, false],
+  shop_search: ["Search products", READ, true],
+  shop_buy: ["Buy a product (policy-enforced)", DESTROY, true],
+  shop_confirm_delivery: ["Confirm delivery and release escrow", DESTROY, true],
+  shop_orders: ["List orders", READ, false],
+  shop_pending_approvals: ["List pending approvals", READ, false],
+  shop_approve: ["Approve a purchase (approver only)", DESTROY, true],
+  shop_reject: ["Reject a purchase (approver only)", DESTROY_IDEMPOTENT, false],
+  charge_request: ["Request a charge approval", ADD, false],
+  charge_approve: ["Approve a queued request (approver only)", DESTROY, true],
+  charge_reject: ["Reject a queued request (approver only)", DESTROY_IDEMPOTENT, false],
+  payment_method_add: ["Add a payment method", ADD, true],
+  payment_method_list: ["List payment methods", READ, true],
+  payment_method_remove: ["Remove a payment method", DESTROY_IDEMPOTENT, true],
+  payout_create: ["Bank payout (policy-enforced)", DESTROY, true],
+  payout_status: ["Payout status", READ, true],
+  webhook_register: ["Register a webhook", ADD, true],
+  webhook_list: ["List webhooks", READ, false],
+  receipt_get: ["Transaction receipt", READ, false],
+  history_export: ["Export transaction history", READ, false],
+  agent_fico_score: ["Agent credit score", READ, false],
+  behavioral_analysis: ["Behavioral spend analysis", READ, false],
+  memory_integrity_check: ["Memory integrity check", READ, false],
+  shop_checkout: ["Browser checkout (policy-enforced)", DESTROY, true],
+  anomaly_check: ["Spend anomaly check", ADD, false],
+  charter_validate: ["Validate a mission charter", READ, false],
+  policy_lint: ["Lint a policy", READ, false],
+  policy_set: ["Set the active policy (approver only)", DESTROY_IDEMPOTENT, false],
+  policy_evaluate: ["Evaluate an action against the policy", ADD, false],
+  risk_classify: ["Classify action risk", READ, false],
+  action_begin: ["Open an action record", ADD, false],
+  action_update: ["Add evidence to an action record", ADD, false],
+  action_end: ["Close an action record", ADD, false],
+  action_list: ["List action records", READ, false],
+  audit_bundle_export: ["Export the audit bundle", READ, false],
+  audit_bundle_verify: ["Verify an audit bundle", READ, false],
+  identity_create: ["Create an agent identity", ADD, false],
+  identity_get: ["Get an agent identity", READ, false],
+  capability_issue: ["Issue a capability token", ADD, false],
+  capability_validate: ["Validate a capability token", READ, false],
+  capability_list: ["List capability tokens", READ, false],
+  capability_revoke: ["Revoke a capability token", DESTROY_IDEMPOTENT, false],
+  identity_killswitch: ["Revoke all of an agent's tokens", DESTROY_IDEMPOTENT, false],
+  skill_policy_preview: ["Preview a skill's policy", READ, false],
+  skill_run_plan: ["Dry-run a skill plan", ADD, false],
+  spatial_evidence_verify: ["Verify spatial evidence", READ, false],
+  spatial_evidence_attach: ["Attach spatial evidence", ADD, false],
+  spatial_audit_export: ["Export the spatial audit chain", READ, false],
+  agent_os_job_create: ["Create an Agent OS job", ADD, true],
+  agent_os_jobs: ["List Agent OS jobs", READ, true],
+  agent_os_job_retry: ["Retry an Agent OS job", ADD, true],
+  agent_os_job_cancel: ["Cancel an Agent OS job", DESTROY_IDEMPOTENT, true],
+  agent_os_alerts: ["Agent OS alerts", READ, true],
+  agent_os_usage: ["Agent OS usage", READ, true],
+  agent_os_audit_export: ["Export the Agent OS audit log", READ, true],
+  organization_get: ["Get the organization", READ, true],
+  organization_members: ["List organization members", READ, true],
+  organization_member_add: ["Add an organization member", ADD, true],
+  organization_member_update: ["Change a member's role", DESTROY_IDEMPOTENT, true],
+  organization_member_remove: ["Remove an organization member", DESTROY_IDEMPOTENT, true],
+  organization_invitations: ["List invitations", READ, true],
+  organization_invite: ["Invite a member", ADD, true],
+  organization_invite_revoke: ["Revoke an invitation", DESTROY_IDEMPOTENT, true],
+  organization_policies: ["List organization policies", READ, true],
+  organization_policy_create: ["Create an organization policy", ADD, true],
+  organization_policy_update: ["Update an organization policy", DESTROY_IDEMPOTENT, true],
+  organization_policy_delete: ["Delete an organization policy", DESTROY_IDEMPOTENT, true],
+  organization_agents: ["List organization agents", READ, true],
+  organization_agent_create: ["Create an organization agent", ADD, true],
+  organization_agent_update: ["Update an organization agent", DESTROY_IDEMPOTENT, true],
+  organization_agent_delete: ["Delete an organization agent", DESTROY_IDEMPOTENT, true],
+  organization_limits_update: ["Update organization limits", DESTROY_IDEMPOTENT, true],
+  operator_processes: ["List managed processes", READ, true],
+  operator_process_get: ["Get a managed process", READ, true],
+  operator_process_pause: ["Pause a managed process", DESTROY_IDEMPOTENT, true],
+  operator_process_resume: ["Resume a managed process", ADD_IDEMPOTENT, true],
+  operator_process_estop: ["Emergency-stop a process", DESTROY_IDEMPOTENT, true],
+  operator_approvals: ["List operator approvals", READ, true],
+  operator_approval_decide: ["Decide an operator approval (approver only)", DESTROY, true],
+  operator_activity: ["Operator activity log", READ, true],
+};
+
+/**
+ * Output schemas for tools whose result is a stable JSON object. Kept
+ * permissive (extra properties allowed) so clients that validate
+ * structuredContent never reject a valid result.
+ */
+const OUTPUT_SCHEMAS: Record<string, Record<string, unknown>> = {
+  policy_evaluate: {
+    type: "object",
+    properties: {
+      action: { type: "object", description: "The action that was evaluated" },
+      risk: { type: "object", description: "Risk tier: { level, rationale }" },
+      verdict: { type: "object", description: "{ allowed } | { allowed: false, reason, matched_rule } | { needs_approval, reason, matched_rule }" },
+      policy: { type: "string", description: "Id of the active policy" },
+    },
+    required: ["action", "risk", "verdict", "policy"],
+  },
+  risk_classify: {
+    type: "object",
+    properties: {
+      action: { type: "object", description: "The action that was classified" },
+      risk: { type: "object", description: "{ level: low|medium|high|critical, rationale }" },
+    },
+    required: ["action", "risk"],
+  },
+  policy_lint: {
+    type: "object",
+    properties: {
+      policy_id: { type: "string", description: "Id of the linted policy" },
+      ok: { type: "boolean", description: "False when any issue has severity error" },
+      issues: { type: "array", description: "Issues found: { rule_id, field, severity, message }", items: { type: "object" } },
+    },
+    required: ["ok", "issues"],
+  },
+  audit_bundle_export: {
+    type: "object",
+    properties: {
+      version: { type: "number", description: "Bundle format version" },
+      built_at: { type: "string", description: "ISO-8601 time the bundle was built" },
+      meta: { type: "object", description: "Caller-supplied metadata" },
+      events: { type: "array", description: "Audit events in sequence order", items: { type: "object" } },
+      merkle_root: { type: "string", description: "Merkle root over the events" },
+    },
+    required: ["events", "merkle_root"],
+  },
+  audit_bundle_verify: {
+    type: "object",
+    properties: {
+      ok: { type: "boolean", description: "True when the bundle's root matches its events" },
+      reason: { type: "string", description: "Why verification failed" },
+      index: { type: "number", description: "Index of the failing event, when known" },
+    },
+    required: ["ok"],
+  },
+};
+
+const ACTION_PARAMS: Record<string, string> = {
+  kind: "Action type: tool_call, llm_call, http_request, file_write or payment",
+  target: "Tool name, model id, URL or file path the action is aimed at (matched by target rules)",
+  estimatedUsd: "Estimated cost in USD; compared with hard caps and approval thresholds",
+  argsText: "Action arguments as text; matched by the policy's argument block patterns",
+  locale: "ISO 3166 two-letter country code of the affected user (e.g. DE), for locale rules",
+};
+
+/** Descriptions for parameters that are declared without one in TOOL_DEFS. */
+const PARAM_DESCRIPTIONS: Record<string, Record<string, string>> = {
+  policy_evaluate: ACTION_PARAMS,
+  risk_classify: ACTION_PARAMS,
+  action_begin: {
+    agentId: "Agent the action belongs to (defaults to this server's agent id)",
+    intent: "What the user or caller asked for, in one sentence",
+    plan: "The agent's plan for carrying it out",
+    risk: "Risk tier; classified automatically from the intent and plan when omitted",
+  },
+  action_update: {
+    actionId: "Id returned by action_begin",
+    toolsUsed: "Tool ids invoked so far (merged, de-duplicated)",
+    memoriesUsed: "Memory ids read while deciding or executing",
+    filesAccessed: "File paths read or written",
+    sitesVisited: "URLs visited",
+    costUsd: "Additional USD cost to add to the action's total",
+    plan: "Revised plan, replacing the previous one",
+    rollback: "How to undo this action, if it is reversible",
+    executing: "Set true when the action starts running",
+  },
+  action_end: {
+    actionId: "Id returned by action_begin",
+    status: "Final status: completed, failed, blocked or rolled_back",
+    result: "Outcome summary (for completed / rolled_back)",
+    error: "Error or block reason (for failed / blocked)",
+  },
+  action_list: { agentId: "Only list actions for this agent id (all when omitted)" },
+  identity_create: {
+    agentId: "Id of the agent identity to create",
+    ownerId: "Id of the person or organization accountable for the agent",
+    ownerEmail: "Owner contact email",
+    displayName: "Human-readable agent name",
+    capabilities: "Capabilities the agent declares (free-form labels)",
+    ownerType: "Whether the owner is an individual or an organization",
+    ownerCountry: "Owner's ISO 3166 two-letter country code",
+  },
+  identity_get: { agentId: "Agent identity to look up" },
+  capability_issue: {
+    agentId: "Existing agent identity that receives the token",
+    permissions: "Actions the token allows",
+    maxAmount: "Maximum USD per single action",
+    maxTotalSpend: "Maximum USD across the token's lifetime",
+    allowedCounterparties: "Agent ids the token may transact with (any when omitted)",
+    allowedCategories: "Spend categories the token is limited to (any when omitted)",
+    expiresInMinutes: "Lifetime in minutes",
+    issuedBy: "Who issued the token (recorded for audit)",
+  },
+  capability_validate: {
+    tokenId: "Capability token id",
+    action: "Action to check the token for",
+    amount: "USD amount of the action, checked against the token's limits",
+    counterpartyId: "Counterparty agent id, checked against the token's allow-list",
+  },
+  capability_list: { agentId: "Agent whose active tokens to list" },
+  capability_revoke: { tokenId: "Capability token id to revoke" },
+  identity_killswitch: {
+    agentId: "Agent whose tokens are all revoked",
+    reason: "Why the kill switch was used (recorded on the audit chain)",
+  },
+  skill_policy_preview: {
+    skillId: "Skill id",
+    permissions: "The skill's declared permissions (tools, hosts, spend limits, ...)",
+  },
+  skill_run_plan: {
+    skillId: "Skill id",
+    name: "Human-readable skill name (defaults to skillId)",
+    purpose: "What the skill is for; recorded as the action intent",
+    version: "Skill version (default 1.0.0)",
+    owner: "Skill owner (default mcp-operator)",
+    permissions: "The skill's declared permissions (tools, hosts, spend limits, ...)",
+    actions: "Proposed actions to evaluate in order; evaluation stops at the first one not allowed",
+    agentId: "Agent running the skill (defaults to this server's agent id)",
+  },
+  spatial_evidence_verify: { evidence: "GridStamp spatial-proof or SPZ evidence envelope" },
+  spatial_evidence_attach: { evidence: "GridStamp spatial-proof or SPZ evidence envelope (verified before it is attached)" },
+  agent_os_job_create: {
+    type: "Job type",
+    agentId: "Agent the job runs as",
+    payload: "Job input; shape depends on the job type",
+    maxAttempts: "Retries before the job is marked failed (default 3)",
+  },
+  agent_os_job_retry: { jobId: "Agent OS job id" },
+  agent_os_job_cancel: { jobId: "Agent OS job id" },
+  organization_member_add: { identity: "Member identity (email or id)", role: "Role to grant" },
+  organization_member_update: { identity: "Member identity (email or id)", role: "New role" },
+  organization_member_remove: { identity: "Member identity (email or id)" },
+  organization_invite: {
+    email: "Email address to invite",
+    role: "Role the invitee will get",
+    expiresInHours: "Hours until the invitation expires (default 168)",
+  },
+  organization_invite_revoke: { invitationId: "Invitation id" },
+  organization_policy_create: {
+    name: "Policy name",
+    rules: "Policy rules object (gateway policy format)",
+    active: "Whether the policy is active (default true)",
+  },
+  organization_policy_update: {
+    policyId: "Policy id",
+    name: "New policy name",
+    rules: "Replacement rules object",
+    active: "Activate or deactivate the policy",
+  },
+  organization_policy_delete: { policyId: "Policy id" },
+  organization_agent_create: {
+    agentId: "Agent id",
+    name: "Agent display name",
+    monthlyBudgetUsd: "Monthly budget in USD (default 100)",
+    policyId: "Organization policy to attach",
+  },
+  organization_agent_update: {
+    id: "Organization agent record id",
+    name: "New display name",
+    status: "active, paused or disabled",
+    monthlyBudgetUsd: "New monthly budget in USD",
+    policyId: "Organization policy to attach, or null to detach",
+  },
+  organization_agent_delete: { id: "Organization agent record id" },
+  organization_limits_update: {
+    agentLimit: "Maximum number of agents",
+    monthlyJobLimit: "Maximum jobs per month",
+    monthlyBrowserBudgetUsd: "Monthly browser-job budget in USD",
+  },
+  operator_process_get: { processId: "Managed process id" },
+  operator_process_pause: { processId: "Managed process id" },
+  operator_process_resume: { processId: "Managed process id" },
+  operator_process_estop: { processId: "Managed process id" },
+  operator_approval_decide: {
+    approvalId: "Approval request id",
+    decision: "approve or reject",
+    decidedBy: "Who decided (recorded for audit)",
+    notes: "Optional notes for the record",
+  },
+  operator_activity: {
+    limit: "Maximum entries to return (1-1000)",
+    processId: "Only show activity for this process",
+  },
+};
+
+function withParamDescriptions<T extends { name: string; inputSchema: any }>(t: T): T {
+  const extra = PARAM_DESCRIPTIONS[t.name];
+  const props = t.inputSchema?.properties;
+  if (!extra || !props) return t;
+  const properties: Record<string, any> = {};
+  for (const [k, v] of Object.entries<any>(props)) {
+    properties[k] = v.description || !extra[k] ? v : { ...v, description: extra[k] };
+  }
+  return { ...t, inputSchema: { ...t.inputSchema, properties } };
+}
+
+const TOOLS = TOOL_DEFS.map(withParamDescriptions).map((t) => {
+  const meta = TOOL_META[t.name];
+  return {
+    ...t,
+    ...(meta ? {
+      title: meta[0],
+      annotations: { title: meta[0], ...meta[1], openWorldHint: meta[2] },
+    } : {}),
+    ...(OUTPUT_SCHEMAS[t.name] ? { outputSchema: OUTPUT_SCHEMAS[t.name] } : {}),
+  };
+});
+
+/** Exposed for tests / tooling: the tool list exactly as tools/list serves it. */
+export function listToolDefinitions(): typeof TOOLS {
+  return TOOLS;
+}
+
+/** MCP CallTool result; tools with an outputSchema also return structuredContent. */
+function toolResult(name: string, text: string): { content: Array<{ type: "text"; text: string }>; structuredContent?: Record<string, unknown> } {
+  if (OUTPUT_SCHEMAS[name]) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { content: [{ type: "text", text }], structuredContent: parsed };
+      }
+    } catch { /* fall through to text-only */ }
+  }
+  return { content: [{ type: "text", text }] };
+}
+
 // ─── Tool execution ─────────────────────────────────────────────────────────
 
 export async function executeTool(agent: Agent, name: string, args: Record<string, any>): Promise<string> {
+  return runTool(agent, name, args, {});
+}
+
+async function runTool(agent: Agent, name: string, args: Record<string, any>, ctx: RunContext): Promise<string> {
   // Per-tenant governance state (ledger, audit chain, identities/capability
   // tokens, policy, rate counter, spatial audit). Lazily created.
   const gov = tenantGovernance(agent);
@@ -1869,10 +2250,27 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
     }
 
     case "charge": {
+      const amount = requirePositiveAmount(args.amount);
+      let parked: string | null;
+      try {
+        parked = governSideEffect(gov, me, {
+          tool: "charge",
+          action: { kind: "payment", target: "charge", estimated_usd: amount, args_text: String(args.reason ?? "") },
+          queue: { tool: "charge", amount, reason: String(args.reason ?? "") },
+        }, ctx);
+      } catch (err: any) {
+        fireWebhook("charge.failed", {
+          amount, reason: args.reason, error: err?.message || String(err), errorCode: "policy",
+          rail: (agent as any).paymentRail?.name, agentId: (agent as any).agentId,
+        });
+        throw err;
+      }
+      if (parked) return parked;
       let tx;
       try {
-        tx = await agent.charge(args.amount, args.reason);
+        tx = await agent.charge(amount, args.reason);
       } catch (err: any) {
+        recordOutcome(gov, "tool.failed", { tool: "charge", error: err?.message || String(err) });
         fireWebhook("charge.failed", {
           amount: args.amount,
           reason: args.reason,
@@ -1883,15 +2281,23 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
         });
         throw err;
       }
+      recordOutcome(gov, "tool.executed", { tool: "charge", tx_id: tx.id, amount: tx.amount, status: tx.status });
       fireWebhook("charge.success", { txId: tx.id, amount: tx.amount, status: tx.status, reason: tx.reason, agentId: (agent as any).agentId });
       return JSON.stringify({ txId: tx.id, amount: tx.amount, status: tx.status, reason: tx.reason });
     }
 
     case "settle": {
+      // Amount rules were enforced when the money entered escrow (charge /
+      // charge_approve); settle is checked against target rules (blocks, rate limits).
+      governSideEffect(gov, me, {
+        tool: "settle",
+        action: { kind: "payment", target: "settle", args_text: `txId=${String(args.txId ?? "")}` },
+      }, ctx);
       let tx;
       try {
         tx = await agent.settle(args.txId, args.counterpartyId);
       } catch (err: any) {
+        recordOutcome(gov, "tool.failed", { tool: "settle", tx_id: args.txId, error: err?.message || String(err) });
         fireWebhook("settle.failed", {
           txId: args.txId,
           counterpartyId: args.counterpartyId,
@@ -1902,15 +2308,21 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
         });
         throw err;
       }
+      recordOutcome(gov, "tool.executed", { tool: "settle", tx_id: tx.id, amount: tx.amount, status: tx.status });
       fireWebhook("settle", { txId: tx.id, amount: tx.amount, status: tx.status, rail: (agent as any).paymentRail?.name, agentId: (agent as any).agentId });
       return JSON.stringify({ txId: tx.id, amount: tx.amount, status: tx.status, rail: (agent as any).paymentRail?.name });
     }
 
     case "refund": {
+      governSideEffect(gov, me, {
+        tool: "refund",
+        action: { kind: "payment", target: "refund", args_text: `txId=${String(args.txId ?? "")}` },
+      }, ctx);
       let tx;
       try {
         tx = await agent.refund(args.txId);
       } catch (err: any) {
+        recordOutcome(gov, "tool.failed", { tool: "refund", tx_id: args.txId, error: err?.message || String(err) });
         fireWebhook("refund.failed", {
           txId: args.txId,
           error: err?.message || String(err),
@@ -1920,6 +2332,7 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
         });
         throw err;
       }
+      recordOutcome(gov, "tool.executed", { tool: "refund", tx_id: tx.id, status: tx.status });
       fireWebhook("refund", { txId: tx.id, status: tx.status, agentId: (agent as any).agentId });
       return JSON.stringify({ txId: tx.id, status: tx.status });
     }
@@ -2005,7 +2418,27 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
       // Look up the product by ID from a fresh search
       const product = await commerce["provider"].getProduct(args.productId);
       if (!product) throw new Error(`Product not found: ${args.productId}`);
-      const order = await commerce.purchase(product, args.deliveryInstructions);
+      const price = Number(product.price);
+      const parked = governSideEffect(gov, me, {
+        tool: "shop_buy",
+        action: {
+          kind: "payment",
+          target: "shop_buy",
+          estimated_usd: price,
+          args_text: `${product.title ?? ""} ${product.merchantDomain ?? product.merchant ?? ""}`.trim(),
+        },
+        // NaN price -> the policy denies (invalid_amount) before this is ever queued.
+        queue: { tool: "shop_buy", amount: price, reason: `shop_buy: ${product.title ?? args.productId}`, toolArgs: parkableArgs(args, ["productId", "deliveryInstructions"]) },
+      }, ctx);
+      if (parked) return parked;
+      let order;
+      try {
+        order = await commerce.purchase(product, args.deliveryInstructions);
+      } catch (err: any) {
+        recordOutcome(gov, "tool.failed", { tool: "shop_buy", product_id: args.productId, error: err?.message || String(err) });
+        throw err;
+      }
+      recordOutcome(gov, "tool.executed", { tool: "shop_buy", product_id: args.productId, order_id: order.id, status: order.status, escrow_tx_id: order.txId });
       if (order.status === "cancelled") {
         return `Order cancelled: ${order.failureReason}`;
       }
@@ -2051,8 +2484,20 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
     }
 
     case "shop_confirm_delivery": {
+      // Releases escrow to the merchant: checked against target rules like settle.
+      governSideEffect(gov, me, {
+        tool: "shop_confirm_delivery",
+        action: { kind: "payment", target: "shop_confirm_delivery", args_text: `orderId=${String(args.orderId ?? "")}` },
+      }, ctx);
       const commerce = await getCommerceEngine(agent);
-      const order = await commerce.confirmDelivery(args.orderId);
+      let order;
+      try {
+        order = await commerce.confirmDelivery(args.orderId);
+      } catch (err: any) {
+        recordOutcome(gov, "tool.failed", { tool: "shop_confirm_delivery", order_id: args.orderId, error: err?.message || String(err) });
+        throw err;
+      }
+      recordOutcome(gov, "tool.executed", { tool: "shop_confirm_delivery", order_id: order.id, status: order.status });
       return JSON.stringify({
         orderId: order.id,
         product: order.product.title,
@@ -2077,6 +2522,7 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
 
     case "shop_pending_approvals": {
       const queue = approvalQueue();
+      queue.refreshCharges(); // requests queued by other processes on this store
       const shopApprovals = Array.from(queue.shopApprovals.entries())
         .filter(([, entry]) => tenantOwns(entry.tenantId, me))
         .map(([id, entry]) => ({
@@ -2091,6 +2537,7 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
         .filter(([, entry]) => tenantOwns(entry.tenantId, me))
         .map(([id, entry]) => ({
           requestId: id,
+          tool: entry.tool ?? "charge",
           amount: entry.amount,
           reason: entry.reason,
           waitingSince: new Date(entry.createdAt).toISOString(),
@@ -2125,41 +2572,54 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
 
     case "charge_request": {
       // Fail closed on a malformed amount before it is queued.
-      if (typeof args.amount !== "number" || !Number.isFinite(args.amount) || args.amount <= 0) {
-        throw new Error("Amount must be a positive finite number");
-      }
-      const requestId = `cr_${Date.now()}_${require("crypto").randomBytes(4).toString("hex")}`;
-      approvalQueue().addCharge({
-        id: requestId,
-        amount: args.amount,
-        reason: args.reason,
-        context: args.context,
-        payOptions: args.payOptions,
-        createdAt: Date.now(),
-        tenantId: me,
-      });
-      return JSON.stringify({
-        requestId,
-        amount: args.amount,
-        reason: args.reason,
-        status: "pending_approval",
-        message: `Charge of $${args.amount.toFixed(2)} queued for approval. A human approver must call charge_approve("${requestId}") with the approver token.`,
-        expiresIn: "10 minutes",
-      });
+      const amount = requirePositiveAmount(args.amount);
+      // Only a deny refuses here (no point queueing what the policy blocks);
+      // anything else is queued for the approver, which is what was asked for.
+      const parked = governSideEffect(gov, me, {
+        tool: "charge_request",
+        action: { kind: "payment", target: "charge", estimated_usd: amount, args_text: String(args.reason ?? "") },
+        queue: { tool: "charge", amount, reason: String(args.reason ?? ""), context: args.context, payOptions: args.payOptions },
+        alwaysQueue: true,
+      }, {});
+      return parked!;
     }
 
     case "charge_approve": {
       requireApprover(args);
       const queue = approvalQueue();
+      queue.refreshCharges(); // may have been queued (or already released) by another process
       const pending = queue.charges.get(args.requestId);
       if (!pending || !tenantOwns(pending.tenantId, me)) throw new Error(`No pending charge request ${args.requestId}`);
-      const req = queue.removeCharge(args.requestId);
-      if (!req) throw new Error(`No pending charge request ${args.requestId}`);
+      const releaseOnce = () => {
+        // Removed only after the policy re-check passes; a concurrent approve loses here.
+        if (!queue.removeCharge(args.requestId)) throw new Error(`No pending charge request ${args.requestId}`);
+      };
+      const parkedTool = pending.tool ?? "charge";
+      if (parkedTool !== "charge") {
+        if (!PARKABLE_TOOLS.has(parkedTool)) throw new Error(`Pending request ${args.requestId} names an unsupported tool`);
+        // Re-runs the parked tool: its policy check re-evaluates (a deny still
+        // refuses and leaves the request pending), then it executes.
+        const out = await runTool(agent, parkedTool, { ...(pending.toolArgs ?? {}) }, {
+          approvedRequestId: args.requestId,
+          onApproved: releaseOnce,
+        });
+        let result: unknown = out;
+        try { result = JSON.parse(out); } catch { /* plain-text result */ }
+        return JSON.stringify({ status: "executed", requestId: args.requestId, tool: parkedTool, result });
+      }
+      // Re-check the policy at approval time: a deny (e.g. the policy was tightened
+      // since the request was queued) refuses and leaves the request pending.
+      governSideEffect(gov, me, {
+        tool: "charge",
+        action: { kind: "payment", target: "charge", estimated_usd: pending.amount, args_text: String(pending.reason ?? "") },
+      }, { approvedRequestId: args.requestId, onApproved: releaseOnce });
+      const req = pending;
       // Execute the real charge
       let tx;
       try {
         tx = await agent.charge(req.amount, req.reason, req.context, req.payOptions);
       } catch (err: any) {
+        recordOutcome(gov, "tool.failed", { tool: "charge", request_id: args.requestId, error: err?.message || String(err) });
         fireWebhook("charge.failed", {
           amount: req.amount,
           reason: req.reason,
@@ -2171,6 +2631,7 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
         });
         throw err;
       }
+      recordOutcome(gov, "tool.executed", { tool: "charge", request_id: args.requestId, tx_id: tx.id, amount: tx.amount, status: tx.status });
       fireWebhook("charge.success", { txId: tx.id, amount: tx.amount, status: tx.status, reason: req.reason, hitlRequestId: args.requestId, agentId: (agent as any).agentId });
       return JSON.stringify({
         status: "charged",
@@ -2186,10 +2647,12 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
     case "charge_reject": {
       requireApprover(args);
       const queue = approvalQueue();
+      queue.refreshCharges();
       const pending = queue.charges.get(args.requestId);
       if (!pending || !tenantOwns(pending.tenantId, me)) throw new Error(`No pending charge request ${args.requestId}`);
       const req = queue.removeCharge(args.requestId);
       if (!req) throw new Error(`No pending charge request ${args.requestId}`);
+      recordOutcome(gov, "tool.executed", { tool: "charge_reject", request_id: args.requestId, rejected_tool: req.tool ?? "charge" });
       return JSON.stringify({
         status: "rejected",
         requestId: args.requestId,
@@ -2373,28 +2836,36 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
     }
 
     case "policy_set": {
-      const policy = args.policy
-        ? args.policy as Policy
+      // Separation of duties (review G2): the governed agent must not be able to
+      // rewrite its own policy, so every change -- loosening or tightening -- needs
+      // the approver credential (same gate as charge_approve).
+      requireApprover(args);
+      const policy = snapshotPolicy(args.policy
+        ? args.policy
         : buildRiskPolicy({
             approvalThresholdUsd: args.approvalThresholdUsd,
             hardCapUsd: args.hardCapUsd,
             blockTargets: args.blockTargets,
-          });
-      const report = lintPolicy(policy);
-      if (!report.ok) {
-        const errors = report.issues.filter(i => i.severity === "error").map(i => i.message);
-        throw new Error(`Policy failed lint: ${errors.join("; ")}`);
-      }
-      gov.policy = compilePolicy(policy);
-      gov.ledger.auditChain().emit("policy.set", {
+          }));
+      const report = lintOrThrow(policy);
+      const compiled = compilePolicy(policy);
+      // The chain carries the full policy: it is what is restored on restart.
+      // Recorded first; if the write fails the active policy is unchanged.
+      gov.emit("policy.set", {
         policy_id: policy.id,
         version: policy.version,
         rule_count: policy.rules.length,
+        policy: policy as unknown as Record<string, unknown>,
+        authorized_by: process.env.MNEMOPAY_APPROVER_TOKEN ? "approver_token" : "self_approval_env",
       });
+      gov.policy = compiled;
+      gov.policyError = null;
       return JSON.stringify({ active: true, policy, lint: report }, null, 2);
     }
 
     case "policy_evaluate": {
+      gov.sync(); // evaluate against the latest policy, including one set by another process
+      if (gov.policyError) throw new Error(`Policy unavailable (fail closed): ${gov.policyError}`);
       const action = policyActionFromArgs(args);
       const risk = classifyRisk(action);
       const verdict = evaluateAction(gov.policy, action, { rate_counter: gov.rateCounter });
@@ -2687,6 +3158,28 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
     case "payout_create": {
       const rail = (agent as any).paymentRail;
       if (!rail || rail.name !== "paystack") throw new Error("payout_create requires Paystack rail. Set MNEMOPAY_PAYMENT_RAIL=paystack");
+      const payoutAmount = requirePositiveAmount(args.amount);
+      // Policy amounts are USD; payouts are in the rail currency (NGN). Without a
+      // configured rate the USD value is unknown, so the payout needs approval.
+      const fx = Number(process.env.MNEMOPAY_PAYOUT_FX_USD);
+      const usd = Number.isFinite(fx) && fx > 0 ? payoutAmount * fx : undefined;
+      const parked = governSideEffect(gov, me, {
+        tool: "payout_create",
+        action: {
+          kind: "payment",
+          target: "payout_create",
+          ...(usd !== undefined ? { estimated_usd: usd } : {}),
+          args_text: `${String(args.bankCode ?? "")} ${String(args.accountName ?? "")} ${String(args.reason ?? "")}`.trim(),
+        },
+        amountUnknown: usd === undefined,
+        queue: {
+          tool: "payout_create",
+          amount: usd ?? 0,
+          reason: `payout of ${payoutAmount} (rail currency) to ${String(args.accountName ?? "")}: ${String(args.reason ?? "")}`,
+          toolArgs: parkableArgs(args, ["accountName", "accountNumber", "bankCode", "amount", "reason"]),
+        },
+      }, ctx);
+      if (parked) return parked;
       let recipient;
       let transfer;
       try {
@@ -2715,8 +3208,10 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
           rail: "paystack",
           agentId: (agent as any).agentId,
         });
+        recordOutcome(gov, "tool.failed", { tool: "payout_create", stage: recipient ? "initiate_transfer" : "create_recipient", error: err?.message || String(err) });
         throw err;
       }
+      recordOutcome(gov, "tool.executed", { tool: "payout_create", transfer_code: transfer.externalId, amount: transfer.amount, transfer_status: transfer.transferStatus });
       fireWebhook("transfer.success", {
         transferCode: transfer.externalId,
         reference: transfer.reference,
@@ -2795,6 +3290,20 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
     }
 
     case "shop_checkout": {
+      // A real card checkout on an arbitrary URL: the total is unknown until the
+      // merchant computes it, so it always needs approval (a deny still refuses).
+      const parked = governSideEffect(gov, me, {
+        tool: "shop_checkout",
+        action: { kind: "payment", target: "shop_checkout", args_text: String(args.productUrl ?? "") },
+        amountUnknown: true,
+        queue: {
+          tool: "shop_checkout",
+          amount: 0,
+          reason: `browser checkout: ${String(args.productUrl ?? "")}`,
+          toolArgs: parkableArgs(args, ["productUrl", "headless", "screenshotDir"]),
+        },
+      }, ctx);
+      if (parked) return parked;
       const { CheckoutExecutor } = await import("../commerce/checkout/index.js");
       const { loadProfileFromEnv } = await import("../commerce/checkout/profile.js");
       const profile = loadProfileFromEnv();
@@ -2810,7 +3319,14 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
         headless: args.headless ?? true,
         screenshotDir: args.screenshotDir,
       });
-      const result = await executor.checkout(args.productUrl);
+      let result;
+      try {
+        result = await executor.checkout(args.productUrl);
+      } catch (err: any) {
+        recordOutcome(gov, "tool.failed", { tool: "shop_checkout", error: err?.message || String(err) });
+        throw err;
+      }
+      recordOutcome(gov, "tool.executed", { tool: "shop_checkout", success: result.success, order_id: result.orderId, total_charged: result.totalCharged });
       return JSON.stringify({
         success: result.success,
         orderId: result.orderId,
@@ -2833,6 +3349,53 @@ export async function executeTool(agent: Agent, name: string, args: Record<strin
 // tenant could mint/revoke another's capability tokens, rewrite the shared
 // policy, read the shared audit chain). Members are created on first use.
 
+//
+// Durability (review G3): when a governance root is configured (startServer does
+// this; see resolveGovernanceRoot), each tenant's audit chain is a verified,
+// append-only store on disk and the active policy is the last `policy.set` on
+// that chain, so both survive restarts. With no root (library use of
+// executeTool, tests, the Smithery sandbox) governance stays in-memory.
+
+let _governanceRoot: string | null = null;
+
+/** Where per-tenant governance stores live; null = in-memory (no persistence). */
+export function configureGovernancePersistence(root: string | null): void {
+  _governanceRoot = root;
+}
+
+/**
+ * Governance root for startServer: MNEMOPAY_GOVERNANCE_DIR, else
+ * `<persist dir>/governance`. MNEMOPAY_GOVERNANCE_PERSIST=0 opts out (in-memory,
+ * the pre-1.20 behaviour) and is logged, since evidence then dies with the process.
+ */
+export function resolveGovernanceRoot(env: NodeJS.ProcessEnv, persistDir?: string): string | null {
+  if (env.MNEMOPAY_GOVERNANCE_PERSIST === "0" || env.MNEMOPAY_GOVERNANCE_PERSIST === "false") return null;
+  if (env.MNEMOPAY_GOVERNANCE_DIR) return env.MNEMOPAY_GOVERNANCE_DIR;
+  const base = persistDir || env.MNEMOPAY_PERSIST_DIR || require("path").join(require("os").homedir(), ".mnemopay", "data");
+  return require("path").join(base, "governance");
+}
+
+/** Validate + snapshot a policy (JSON round trip, so later caller mutation cannot change it). */
+function snapshotPolicy(input: unknown): Policy {
+  const p = input as Policy;
+  if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("Invalid policy: expected an object");
+  if (typeof p.id !== "string" || !p.id) throw new Error("Invalid policy: id must be a non-empty string");
+  if (typeof p.version !== "number" || !Number.isFinite(p.version)) throw new Error("Invalid policy: version must be a number");
+  if (!Array.isArray(p.rules) || p.rules.some((r) => !r || typeof r !== "object" || Array.isArray(r))) {
+    throw new Error("Invalid policy: rules must be an array of rule objects");
+  }
+  return JSON.parse(JSON.stringify(p)) as Policy;
+}
+
+function lintOrThrow(policy: Policy): ReturnType<typeof lintPolicy> {
+  const report = lintPolicy(policy);
+  if (!report.ok) {
+    const errors = report.issues.filter(i => i.severity === "error").map(i => i.message);
+    throw new Error(`Policy failed lint: ${errors.join("; ")}`);
+  }
+  return report;
+}
+
 class TenantGovernance {
   private _ledger?: ActionLedger;
   private _identity?: IdentityRegistry;
@@ -2840,13 +3403,88 @@ class TenantGovernance {
   private _spatial?: MerkleAudit;
   private _tree?: MerkleTree;
   private _ewma?: EWMADetector;
+  private _lastPrune = Date.now();
+  /** Durable store, or null when governance is in-memory. */
+  readonly store: GovernanceStore | null = null;
+  /** The persisted store could not be loaded: governance tools and side-effect tools refuse. */
+  readonly loadError: string | null = null;
+  readonly loadErrorCode: GovernanceStoreError["code"] | null = null;
+  /** The persisted policy could not be restored: side-effect tools refuse until policy_set. */
+  policyError: string | null = null;
+  /** A side effect ran but its outcome could not be recorded: further side effects refuse. */
+  postExecFailure: string | null = null;
   policy: CompiledPolicy = compilePolicy(buildRiskPolicy());
-  get ledger(): ActionLedger { return (this._ledger ??= new ActionLedger()); }
+
+  constructor(tenantId: string, root: string | null) {
+    if (!root) return;
+    try {
+      this.store = new GovernanceStore(root, tenantId);
+    } catch (err: any) {
+      this.loadError = err?.message || String(err);
+      this.loadErrorCode = err instanceof GovernanceStoreError ? err.code : "io";
+      return;
+    }
+    this.adoptPolicy(this.store.lastPolicySet());
+    // A policy set by another process sharing this store (e.g. the approver's
+    // server) applies here as soon as we sync.
+    this.store.onExternalEvents((events) => {
+      for (let i = events.length - 1; i >= 0; i--) {
+        if (events[i]!.kind === "policy.set") { this.adoptPolicy(events[i]!.payload); break; }
+      }
+    });
+  }
+
+  private adoptPolicy(payload: Record<string, unknown> | null): void {
+    if (!payload) return;
+    try {
+      const policy = snapshotPolicy(payload.policy);
+      lintOrThrow(policy);
+      this.policy = compilePolicy(policy);
+      this.policyError = null;
+    } catch (err: any) {
+      this.policyError = `the persisted policy could not be restored (${err?.message || err})`;
+    }
+  }
+
+  /** Pick up events (and policy changes) other processes wrote. Throws -> callers fail closed. */
+  sync(): void {
+    if (this.loadError) throw new Error(`Governance unavailable (fail closed): ${this.loadError}`);
+    this.store?.refresh();
+  }
+
+  /** Why side-effect tools must refuse for this tenant, or null when governance is healthy. */
+  get unavailable(): string | null {
+    return this.loadError ?? this.store?.unavailableReason ?? this.postExecFailure ?? null;
+  }
+
+  get ledger(): ActionLedger {
+    if (this.loadError) throw new Error(`Governance unavailable (fail closed): ${this.loadError}`);
+    return (this._ledger ??= new ActionLedger(this.store ? storeBackedChain(this.store) : undefined));
+  }
+
+  /** Append to this tenant's audit chain (durable when persisted; throws on failure). */
+  emit(kind: string, payload: Record<string, unknown>): void {
+    this.ledger.auditChain().emit(kind, payload);
+  }
+
   get identity(): IdentityRegistry { return (this._identity ??= new IdentityRegistry()); }
-  get rateCounter(): InMemoryRateCounter { return (this._rate ??= new InMemoryRateCounter()); }
+  get rateCounter(): InMemoryRateCounter {
+    const counter = (this._rate ??= new InMemoryRateCounter());
+    // Bound memory in long-lived servers: drop timestamps older than the longest window.
+    const now = Date.now();
+    if (now - this._lastPrune > 60_000) {
+      this._lastPrune = now;
+      counter.prune(now - 3_600_000);
+    }
+    return counter;
+  }
   get spatialAudit(): MerkleAudit { return (this._spatial ??= new MerkleAudit()); }
   get merkleTree(): MerkleTree { return (this._tree ??= new MerkleTree()); }
   get ewma(): EWMADetector { return (this._ewma ??= new EWMADetector(0.15, 2.5, 3.5, 10)); }
+
+  close(): void {
+    this.store?.close();
+  }
 }
 
 const _tenantGovernance = new Map<string, TenantGovernance>();
@@ -2854,17 +3492,179 @@ const _tenantGovernance = new Map<string, TenantGovernance>();
 function tenantGovernance(agent: Agent): TenantGovernance {
   const id = tenantIdOf(agent);
   let g = _tenantGovernance.get(id);
+  // A store locked by another live process may be free on a later call; retry those.
+  if (g && g.loadErrorCode === "locked") {
+    _tenantGovernance.delete(id);
+    g = undefined;
+  }
   if (!g) {
-    g = new TenantGovernance();
+    g = new TenantGovernance(id, _governanceRoot);
     _tenantGovernance.set(id, g);
   }
   return g;
 }
 
-/** Test-only: drop all per-tenant governance state. */
+/** Test-only: the governance state executeTool uses for this agent's tenant. */
+export function _governanceForTests(agent: Agent): TenantGovernance {
+  return tenantGovernance(agent);
+}
+
+/** Test-only: drop all per-tenant governance state (closes stores, like a restart). */
 export function _resetTenantGovernanceForTests(): void {
+  for (const g of _tenantGovernance.values()) g.close();
   _tenantGovernance.clear();
   _commerceEngines.clear();
+}
+
+// ── Policy enforcement on side-effect tools (review G1) ──────────────────────
+//
+// Every tool that moves money or commits a purchase is evaluated against the
+// tenant's active policy at the tool boundary, before anything executes:
+//   denied          -> refused (error), recorded as `policy.enforced` outcome "denied"
+//   needs_approval  -> parked in the existing charge_request approval queue, recorded
+//                      as "queued"; the approver releases it with charge_approve
+//   allowed         -> recorded as "allowed", then executed; the result is recorded
+//                      as `tool.executed` / `tool.failed`
+// Fail closed: if governance is unavailable, the policy could not be restored, the
+// evaluation throws, or the decision cannot be written to the audit chain, the
+// side effect does not run.
+
+/** Internal call context: set when charge_approve releases a parked call. */
+interface RunContext {
+  approvedRequestId?: string;
+  /** Runs once the policy re-check passes, before execution (removes the queue entry). */
+  onApproved?: () => void;
+}
+
+interface GovernedCall {
+  tool: string;
+  action: PolicyAction;
+  /** How to park the call if it needs approval. Omitted -> needs_approval is refused. */
+  queue?: {
+    tool: string;
+    amount: number;
+    reason: string;
+    toolArgs?: Record<string, unknown>;
+    context?: any;
+    payOptions?: any;
+  };
+  /** The spend is not known up front: an `allowed` verdict still needs approval. */
+  amountUnknown?: boolean;
+  /** Queue even when allowed (charge_request): only a deny refuses. */
+  alwaysQueue?: boolean;
+}
+
+/** Tools that charge_approve may release from the queue besides a plain charge. */
+const PARKABLE_TOOLS = new Set(["shop_buy", "shop_checkout", "payout_create"]);
+
+function verdictSummary(v: PolicyVerdict): Record<string, unknown> {
+  if ("needs_approval" in v) return { needs_approval: true, reason: v.reason, matched_rule: v.matched_rule };
+  if (v.allowed) return { allowed: true, matched_rules: v.matched_rules };
+  return { allowed: false, reason: v.reason, matched_rule: v.matched_rule };
+}
+
+/**
+ * Enforce the policy for one side-effect call. Returns null when the caller
+ * should go ahead and execute; returns a JSON response when the call was
+ * parked for approval; throws when the call is refused.
+ */
+function governSideEffect(gov: TenantGovernance, me: string, call: GovernedCall, ctx: RunContext): string | null {
+  const unavailable = gov.unavailable;
+  if (unavailable) {
+    throw new Error(`Governance unavailable (fail closed): ${unavailable}. ${call.tool} was not executed`);
+  }
+  try {
+    gov.sync(); // the policy may have been changed by another process on this store
+  } catch (err: any) {
+    throw new Error(`Governance unavailable (fail closed): ${err?.message || err}. ${call.tool} was not executed`);
+  }
+  if (gov.policyError) {
+    throw new Error(`Policy unavailable (fail closed): ${gov.policyError}. ${call.tool} was not executed; an approver can policy_set a new policy`);
+  }
+  let verdict: PolicyVerdict;
+  try {
+    verdict = evaluateAction(gov.policy, call.action, { rate_counter: gov.rateCounter });
+  } catch (err: any) {
+    const message = err?.message || String(err);
+    try { gov.emit("policy.enforced", { tool: call.tool, action: call.action, outcome: "error", error: message }); } catch { /* refusing anyway */ }
+    throw new Error(`Policy evaluation failed, so ${call.tool} was refused (fail closed): ${message}`);
+  }
+  const policyId = gov.policy?.policy?.id ?? "unknown";
+  const base = { tool: call.tool, action: call.action, policy: policyId, verdict: verdictSummary(verdict) };
+
+  if (!("needs_approval" in verdict) && verdict.allowed === false) {
+    gov.emit("policy.enforced", { ...base, outcome: "denied", ...(ctx.approvedRequestId ? { request_id: ctx.approvedRequestId } : {}) });
+    throw new Error(`Blocked by policy ${policyId}: ${verdict.reason} (rule ${verdict.matched_rule}); ${call.tool} was not executed`);
+  }
+
+  const needsApproval = "needs_approval" in verdict || !!call.amountUnknown || !!call.alwaysQueue;
+  if (ctx.approvedRequestId) {
+    ctx.onApproved?.();
+    gov.emit("policy.enforced", { ...base, outcome: "approved", request_id: ctx.approvedRequestId });
+    return null;
+  }
+  if (!needsApproval) {
+    gov.emit("policy.enforced", { ...base, outcome: "allowed" });
+    return null;
+  }
+  if (!call.queue) {
+    gov.emit("policy.enforced", { ...base, outcome: "denied", note: "needs approval but this tool has no approval path" });
+    throw new Error(`Policy ${policyId} requires approval for ${call.tool}, which has no approval path; it was not executed`);
+  }
+
+  const requestId = `cr_${Date.now()}_${require("crypto").randomBytes(4).toString("hex")}`;
+  const why = "needs_approval" in verdict
+    ? { matched_rule: verdict.matched_rule, reason: verdict.reason }
+    : call.alwaysQueue
+      ? { matched_rule: null, reason: "explicit_request" }
+      : { matched_rule: null, reason: "amount_unknown" };
+  // Record first: if the decision cannot be written, nothing is queued.
+  gov.emit("policy.enforced", { ...base, outcome: "queued", request_id: requestId, ...why });
+  approvalQueue().addCharge({
+    id: requestId,
+    amount: call.queue.amount,
+    reason: call.queue.reason,
+    context: call.queue.context,
+    payOptions: call.queue.payOptions,
+    createdAt: Date.now(),
+    tenantId: me,
+    tool: call.queue.tool,
+    ...(call.queue.toolArgs ? { toolArgs: call.queue.toolArgs } : {}),
+  });
+  return JSON.stringify({
+    status: "pending_approval",
+    requestId,
+    tool: call.queue.tool,
+    amount: call.queue.amount,
+    reason: call.queue.reason,
+    policy: { id: policyId, ...why },
+    message: `${call.queue.tool} queued for approval (nothing executed). A human approver must call charge_approve("${requestId}") with the approver token.`,
+    expiresIn: "10 minutes",
+  });
+}
+
+/** Record a side effect's outcome. Never throws: the effect already happened. */
+function recordOutcome(gov: TenantGovernance, kind: "tool.executed" | "tool.failed", payload: Record<string, unknown>): void {
+  try {
+    gov.emit(kind, payload);
+  } catch (err: any) {
+    gov.postExecFailure = `could not record ${kind} for ${String(payload.tool)}: ${err?.message || err}`;
+    console.error(`[mnemopay-mcp] ${gov.postExecFailure}; further side-effect tools will refuse until restart`);
+  }
+}
+
+/** Arguments safe to persist for a parked call (no credentials / routing fields). */
+function parkableArgs(args: Record<string, any>, keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (args[k] !== undefined) out[k] = args[k];
+  return out;
+}
+
+function requirePositiveAmount(amount: unknown): number {
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Amount must be a positive finite number");
+  }
+  return amount;
 }
 
 async function agentOsRequest(
@@ -3162,6 +3962,32 @@ export async function startServer(): Promise<void> {
   const cfg = resolveAgentConfig();
   const tenantKeys = new TenantKeyStore(cfg.persistDir ?? null);
 
+  // Durable governance (review G3): audit chain + active policy per tenant on disk.
+  const governanceRoot = resolveGovernanceRoot(process.env, cfg.persistDir);
+  configureGovernancePersistence(governanceRoot);
+  if (!governanceRoot) {
+    console.error("[mnemopay-mcp] WARNING: MNEMOPAY_GOVERNANCE_PERSIST=0 -- the audit chain and policy are in-memory and are lost when this process exits");
+  } else {
+    // Load + verify the boot tenant's chain now, so a tampered or corrupt chain
+    // stops the server here instead of surfacing on the first tool call.
+    const bootGov = tenantGovernance(agent);
+    if (bootGov.loadError && bootGov.loadErrorCode !== "locked") {
+      throw new Error(
+        `Refusing to start: ${bootGov.loadError}. The stored chain is left untouched as evidence under ` +
+        `${governanceRoot}; move that tenant's directory aside to start a new chain.`,
+      );
+    }
+    if (bootGov.loadErrorCode === "locked") {
+      console.error(`[mnemopay-mcp] WARNING: ${bootGov.loadError} Governance and side-effect tools will refuse in this process.`);
+    }
+    if (bootGov.store?.recovered) {
+      console.error(`[mnemopay-mcp] WARNING: audit chain tail was recovered after an unclean shutdown (recorded on the chain as audit.recovered): ${JSON.stringify(bootGov.store.recovered)}`);
+    }
+    if (bootGov.policyError) {
+      console.error(`[mnemopay-mcp] WARNING: ${bootGov.policyError}; side-effect tools refuse until an approver calls policy_set`);
+    }
+  }
+
   const allowedTools = resolveToolFilter(getToolFilterSpec(process.argv));
   const filteredTools = TOOLS.filter(t => allowedTools.has(t.name));
   console.error(`[mnemopay-mcp] Tool filter: ${filteredTools.length}/${TOOLS.length} tools exposed`);
@@ -3213,7 +4039,7 @@ export async function startServer(): Promise<void> {
         }),
       );
       const result = await executeTool(actingAgent, name, args ?? {});
-      return { content: [{ type: "text", text: result }] };
+      return toolResult(name, result);
     } catch (err: any) {
       // Security: sanitize error messages — never leak internal state
       const safeMessage = (err.message || "Unknown error")
@@ -3457,7 +4283,10 @@ export async function startServer(): Promise<void> {
 
   // ── Start ───────────────────────────────────────────────────────────────
 
-  const useHttp = process.argv.includes("--http") || !!process.env.PORT;
+  const useHttp = resolveTransport(process.argv, process.env) === "http";
+  if (!useHttp && process.env.PORT && !process.argv.includes("--stdio")) {
+    console.error("[mnemopay-mcp] PORT is set but --http was not passed: staying in stdio mode (pass --http or MNEMOPAY_TRANSPORT=http for HTTP)");
+  }
 
   if (useHttp) {
     const express = (await import("express")).default;
@@ -3952,7 +4781,7 @@ export default function createSandboxServer(): Server {
       return { content: [{ type: "text", text: `Error: Tool "${name}" is disabled` }], isError: true };
     }
     const result = await executeTool(agent, name, args ?? {});
-    return { content: [{ type: "text", text: result }] };
+    return toolResult(name, result);
   });
 
   return server;

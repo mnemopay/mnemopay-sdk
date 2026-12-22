@@ -37,6 +37,13 @@ export interface PersistedChargeRequest {
   createdAt: number;
   /** Tenant (agent id) that raised the request; approvals are only visible/actionable by it. */
   tenantId?: string;
+  /**
+   * MCP tool the approval releases. Absent (legacy rows / charge_request) means
+   * `charge`. Other values (shop_buy, shop_checkout, payout_create) are side-effect
+   * calls the policy parked as needs_approval; `toolArgs` are their arguments.
+   */
+  tool?: string;
+  toolArgs?: Record<string, unknown>;
 }
 
 export interface PersistedShopApproval {
@@ -116,23 +123,18 @@ export class PersistentApprovalQueue {
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN tenant_id TEXT`);
       }
     }
+    // Migration: policy-parked side-effect tools (tool + args to run on approval).
+    const chargeCols: any[] = this.db.prepare(`PRAGMA table_info(pending_charges)`).all();
+    if (!chargeCols.some((c) => c.name === "tool")) {
+      this.db.exec(`ALTER TABLE pending_charges ADD COLUMN tool TEXT`);
+    }
+    if (!chargeCols.some((c) => c.name === "tool_args")) {
+      this.db.exec(`ALTER TABLE pending_charges ADD COLUMN tool_args TEXT`);
+    }
   }
 
   private _hydrate(): void {
-    const charges = this.db
-      .prepare(`SELECT id, amount, reason, context, pay_options, created_at, tenant_id FROM pending_charges`)
-      .all();
-    for (const row of charges) {
-      this.charges.set(row.id, {
-        id: row.id,
-        amount: row.amount,
-        reason: row.reason,
-        context: row.context ? this._safeParse(row.context) : undefined,
-        payOptions: row.pay_options ? this._safeParse(row.pay_options) : undefined,
-        createdAt: row.created_at,
-        tenantId: row.tenant_id ?? undefined,
-      });
-    }
+    this.refreshCharges();
     const shops = this.db
       .prepare(`SELECT order_id, order_json, created_at, tenant_id FROM pending_shop_approvals`)
       .all();
@@ -145,6 +147,31 @@ export class PersistentApprovalQueue {
         // Rehydrated entries have no live Promise. Operator can still
         // shop_reject them; the no-op resolve is intentional.
         resolve: () => {},
+      });
+    }
+  }
+
+  /**
+   * Re-read pending charge requests from SQLite, replacing the in-memory
+   * mirror. Another process sharing the DB (e.g. the agent's MCP server while
+   * this is the approver's) may have added or released requests since.
+   */
+  refreshCharges(): void {
+    this.charges.clear();
+    const charges = this.db
+      .prepare(`SELECT id, amount, reason, context, pay_options, created_at, tenant_id, tool, tool_args FROM pending_charges`)
+      .all();
+    for (const row of charges) {
+      this.charges.set(row.id, {
+        id: row.id,
+        amount: row.amount,
+        reason: row.reason,
+        context: row.context ? this._safeParse(row.context) : undefined,
+        payOptions: row.pay_options ? this._safeParse(row.pay_options) : undefined,
+        createdAt: row.created_at,
+        tenantId: row.tenant_id ?? undefined,
+        tool: row.tool ?? undefined,
+        toolArgs: row.tool_args ? this._safeParse(row.tool_args) ?? undefined : undefined,
       });
     }
   }
@@ -163,8 +190,8 @@ export class PersistentApprovalQueue {
     this.charges.set(req.id, req);
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO pending_charges (id, amount, reason, context, pay_options, created_at, tenant_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT OR REPLACE INTO pending_charges (id, amount, reason, context, pay_options, created_at, tenant_id, tool, tool_args)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         req.id,
@@ -173,15 +200,23 @@ export class PersistentApprovalQueue {
         req.context === undefined ? null : JSON.stringify(req.context),
         req.payOptions === undefined ? null : JSON.stringify(req.payOptions),
         req.createdAt,
-        req.tenantId ?? null
+        req.tenantId ?? null,
+        req.tool ?? null,
+        req.toolArgs === undefined ? null : JSON.stringify(req.toolArgs)
       );
   }
 
+  /**
+   * Release a request. The SQLite row is the authority: if another process
+   * already removed it (approved / rejected / expired there), this returns
+   * undefined even when the local mirror still has it, so a request can never
+   * be executed twice.
+   */
   removeCharge(id: string): PersistedChargeRequest | undefined {
     const entry = this.charges.get(id);
     this.charges.delete(id);
-    this.db.prepare(`DELETE FROM pending_charges WHERE id = ?`).run(id);
-    return entry;
+    const res = this.db.prepare(`DELETE FROM pending_charges WHERE id = ?`).run(id);
+    return res.changes === 1 ? entry : undefined;
   }
 
   // ── Shop approval API ──────────────────────────────────────────────────────
