@@ -4,7 +4,7 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-22
 
 ### SDK governance: FiscalGate and audit bundles (PR #54)
 
