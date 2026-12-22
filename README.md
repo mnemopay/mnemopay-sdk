@@ -4,7 +4,7 @@
 
 **The governance layer for AI agents that take consequential actions.** Charter-driven mission scope, policy verdicts with human-in-the-loop approvals, FiscalGate budget checks, Agent Reputation Scoring (300-850), and hash-chained audit logs that export as EU AI Act Article 12-shaped evidence bundles — whether the action moves money or changes infrastructure.
 
-> **What the audit evidence is, and isn't.** Bundles are *supporting evidence* shaped for the EU AI Act's record-keeping articles, not conformity. The high-risk obligations (Art. 12 logging, Arts. 19 and 26(6) retention of at least six months) apply from **2 Dec 2027** (Annex III) and **2 Aug 2028** (Annex I) under the Digital Omnibus, and no harmonised logging standard exists yet. Verification checks that a bundle is internally consistent; on its own it does not prove who produced it or that nothing was cut from the end. See [docs/RECORD-KEEPING-MAPPING.md](./docs/RECORD-KEEPING-MAPPING.md).
+> **What the audit evidence is, and isn't.** Bundles are *supporting evidence* shaped for the EU AI Act's record-keeping articles, not conformity. The high-risk obligations (Art. 12 logging, Arts. 19 and 26(6) retention of at least six months) apply from **2 Dec 2027** (Annex III) and **2 Aug 2028** (Annex I) under the Digital Omnibus, and no harmonised logging standard exists yet. An unsigned bundle only proves internal consistency. From 2.0.0, bundles signed with an Ed25519 key (`AuditChain({ signingKey })`) and verified with `trustedSigners` also fail when edited, truncated, unsigned or re-signed by another key; a signature still proves which key signed, not that nothing was withheld. See [docs/RECORD-KEEPING-MAPPING.md](./docs/RECORD-KEEPING-MAPPING.md).
 
 MnemoPay sits **above** the rail (Stripe, Paystack, Lightning, Stripe MPP, x402, Google AP2) and **below** the agent runtime (LangChain, CrewAI, Claude Agent SDK, your own loop). The rail moves money. The runtime decides. MnemoPay declares the rules, returns verdicts your code enforces, checks the budget, and produces the evidence.
 
@@ -14,9 +14,9 @@ Payments are one kind of consequential action. The same charter, policy, approva
 npm install @mnemopay/sdk
 ```
 
-Node 22 or newer. A plain install is about 45 MB. Heavy or rail-specific packages are optional peers you add only if you use them: `@huggingface/transformers` (local BGE embeddings and reranker, about 470 MB with the ONNX runtime), `stripe` (`StripeRail`, `StripeMPPRail`), `pg` (Postgres recall). `better-sqlite3` (MCP approval queue, webhooks, `SQLiteStorage`) is an optional dependency that installs by default; if its native build fails, the install still succeeds and only those features report the missing module.
+Node 22 or newer (from 2.0.0). A plain install is about 35–45 MB depending on platform (2.0.0; 1.19.x pulled about 530 MB). Heavy or rail-specific packages are optional peers you add only if you use them: `@huggingface/transformers` (local BGE embeddings and reranker, about 470 MB with the ONNX runtime), `stripe` (`StripeRail`, `StripeMPPRail`), `pg` (Postgres recall). `better-sqlite3` (MCP approval queue, webhooks, `SQLiteStorage`) is an optional dependency that installs by default; if its native build fails, the install still succeeds and only those features report the missing module.
 
-> **New here?** Start at [`docs/QUICKSTART.md`](./docs/QUICKSTART.md): policy → blocked action → human approval → audit bundle → verify, offline, in one file that CI runs on every change.
+> **New here?** Start at [`docs/QUICKSTART.md`](./docs/QUICKSTART.md): policy → blocked action → human approval → audit bundle → verify, offline, in one file that CI runs on every change. Signing needs 2.0.0 or later.
 >
 > **Docs:** [Quickstart](./docs/QUICKSTART.md) · [Architecture](./docs/architecture.md) · [Permissions](./docs/permissions.md) · [Action ledger](./docs/action-ledger.md) · [Integrations (OpenAI/Anthropic/Gemini/Cohere/Mistral/LangGraph)](./docs/INTEGRATIONS.md) · [Recall](./docs/RECALL.md) · [FiscalGate](./docs/FISCALGATE.md) · [Audit bundles (Art. 12-shaped evidence)](./docs/AUDIT-BUNDLES.md) · [Record-keeping mapping](./docs/RECORD-KEEPING-MAPPING.md) · [Subpath import rule](./docs/SUBPATH-IMPORT-RULE.md) · [Claude Agent SDK guide](./docs/agent-sdk-guide.md) · [Bundlers: Vite](./docs/INTEGRATION-VITE.md) · [Webpack](./docs/INTEGRATION-WEBPACK.md) · [Bun](./docs/INTEGRATION-BUN.md)
 >
@@ -34,10 +34,12 @@ import {
   AuditChain,
   verifyBundle,
 } from "@mnemopay/sdk/governance";
+import { mintDid } from "@mnemopay/sdk/identity";
 
 const policy = compilePolicy(policyDoc); // e.g. block wire transfers, approval above $50
 
-const chain = new AuditChain(); // pass { path: "./audit/agent.jsonl", strict: true } to persist
+const signingKey = mintDid();
+const chain = new AuditChain({ signingKey }); // add path: "./audit/agent.jsonl", strict: true to persist
 const approvals = new InMemoryApprovalStore();
 
 // Your side-effect tools call this before acting:
@@ -52,8 +54,9 @@ const wire = gate({ kind: "payment", target: "wire_transfer", estimated_usd: 1_0
 const decision = approvals.decide(parked.approval_id, "approve", "ops@example.com", "invoice INV-42 checked");
 
 const bundle = chain.toBundle({ agent: "quickstart-agent", operator: "example-co" });
-console.log("verify(bundle) ->", JSON.stringify(verifyBundle(bundle)));
-// -> {"ok":true}; edit any event and it returns {"ok":false,"reason":"root_mismatch"}
+const verify = (b) => verifyBundle(b, { trustedSigners: [signingKey.did] });
+// verify(bundle) -> ok (v2, signed: true); an edited, truncated, unsigned or
+// re-signed copy fails (root_mismatch, count_mismatch, missing_bundle_signature, untrusted_signer)
 ```
 
 The full, runnable version is [`examples/governance-quickstart.mjs`](./examples/governance-quickstart.mjs) (`node examples/governance-quickstart.mjs` after `npm run build`). MnemoPay does not intercept your tools on its own: the gate is your code calling `evaluateAction()`, or the [Vercel AI SDK middleware](#governance-middleware-for-the-vercel-ai-sdk), which wraps tools for you.
@@ -674,20 +677,27 @@ claude mcp add mnemopay -s user -- npx -y --package=@mnemopay/sdk mnemopay-mcp
 # Any MCP client (stdio): command "npx", args ["-y", "--package=@mnemopay/sdk", "mnemopay-mcp"]
 ```
 
-The shorter `npx -y @mnemopay/sdk` works from the release after 1.19.1 (it adds an `sdk` bin alias); on 1.19.1 and earlier it fails with "could not determine executable to run". Do not export `PORT` in the server's environment: it switches the server to HTTP mode.
+The shorter `npx -y @mnemopay/sdk` works from 2.0.0 (it adds an `sdk` bin alias); on 1.19.x and earlier it fails with "could not determine executable to run". In 1.19.x a `PORT` variable in the server's environment switches it to HTTP mode; from 2.0.0 HTTP mode needs `--http` (or `MNEMOPAY_TRANSPORT=http`).
 
 **Default tool group: `essentials` (25 of 95 tools).** Governance comes first:
 check consequential actions against a policy, record what the agent did,
 and export a hash-chained evidence bundle. All of it runs locally with no API keys.
 
-> **Current behaviour (1.19.x), read before relying on it:** over MCP the policy is
-> advisory. `charge`, `settle` and `refund` do not consult it; the model has to call
-> `policy_evaluate` and respect the verdict. `policy_set` is callable by the agent
-> itself, and governance events (`audit_bundle_export`) are kept in memory only, so they
-> are lost when the server restarts. Wallet and memory state do persist. Enforcement on
-> side-effect tools, a persisted chain, and an approver-gated `policy_set` are in review
-> in [#53](https://github.com/mnemopay/mnemopay-sdk/pull/53). For enforcement today, gate
-> calls in your own code (see the quickstart) or use the Vercel AI SDK middleware.
+> **Policy enforcement over MCP depends on the version.**
+>
+> - **In 1.19.x the policy is advisory.** `charge`, `settle` and `refund` do not consult it;
+>   the model has to call `policy_evaluate` and respect the verdict. The agent itself can call
+>   `policy_set`, and governance events (`audit_bundle_export`) are kept in memory only, so
+>   they are lost when the server restarts. Wallet and memory state do persist.
+> - **From 2.0.0 it is enforced.** `charge`, `settle`, `refund`, `charge_request`,
+>   `payout_create` and the `shop_*` purchase tools are checked against the active policy
+>   before they run: a blocked call is refused, a call that needs approval is queued and
+>   returns `pending_approval`. `policy_set` needs the approver token
+>   (`MNEMOPAY_APPROVER_TOKEN`) for every change and is **disabled** when no approver token is
+>   configured (unless `MNEMOPAY_ALLOW_SELF_APPROVAL=1`). The governance chain and active
+>   policy are persisted under `<persist dir>/governance/` and verified on load. That
+>   persisted chain is not signed, so someone who can write those files can rewrite them
+>   consistently.
 
 - `governance`: `policy_set`, `policy_lint`, `policy_evaluate`, `risk_classify`,
   `charter_validate`, `action_begin`, `action_update`, `action_end`, `action_list`,

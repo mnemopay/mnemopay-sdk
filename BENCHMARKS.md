@@ -147,4 +147,4 @@ Last updated: 2026-05-22 — addendum for 1.11.0 / mnemopay-python 1.1.0.
 Last updated: 2026-04-20 — runs performed by author on Windows 11 /
 i5-1035G1 / 8 GB RAM. Results will vary on different hardware; SLO
 assertions are conservative and should pass on any machine meeting
-minimum recommended specs for Node 18+.
+minimum recommended specs for Node 22+.

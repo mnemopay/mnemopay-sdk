@@ -61,9 +61,12 @@ describe("governance quickstart (docs pinned to an executed example)", () => {
       "api credits $40 -> executed",
       "vendor invoice $120 -> pending (approve-above-50)",
       "vendor invoice $120 -> approved by ops@example.com and executed",
-      expect.stringMatching(/^bundle: 7 events, merkle_root [0-9a-f]{16}\.\.\.$/),
-      'verify(bundle) -> {"ok":true}',
-      'verify(tampered) -> {"ok":false,"reason":"root_mismatch"}',
+      "bundle: 7 events, signed by our key",
+      "verify(bundle) -> ok (v2, signed: true)",
+      "edited event -> FAILED: root_mismatch",
+      "truncated -> FAILED: count_mismatch",
+      "signature stripped -> FAILED: missing_bundle_signature",
+      "re-signed by another key -> FAILED: untrusted_signer",
     ]);
   });
 });

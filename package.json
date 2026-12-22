@@ -273,14 +273,14 @@
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=0.20.0",
     "@google/generative-ai": ">=0.21.0",
-    "@huggingface/transformers": ">=4.2.0",
+    "@huggingface/transformers": ">=3.0.0",
     "@langchain/core": ">=0.2.0",
     "@langchain/langgraph": ">=0.1.0",
     "@langchain/openai": ">=0.1.0",
     "@mnemopay/browser": ">=0.1.0-alpha.0",
     "openai": ">=4.0.0",
     "pg": ">=8.0.0",
-    "stripe": ">=18.0.0",
+    "stripe": ">=10.0.0",
     "zod": ">=3.22.0"
   },
   "peerDependenciesMeta": {

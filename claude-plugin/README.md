@@ -2,7 +2,7 @@
 
 Governance and audit tools for agents that take consequential actions: policy verdicts, spend tracking, an opt-in human approval queue for charges (the `hitl` tool group, e.g. `MNEMOPAY_TOOLS=essentials,hitl`), an agent reputation score, and memories with integrity checks. Governance events go into a hash-chained audit log you can export and verify as an EU AI Act Article 12-shaped evidence bundle (supporting evidence, not conformity).
 
-> **Current behaviour (1.19.x):** the MCP `charge`/`settle`/`refund` tools do not consult the active policy (`policy_evaluate` is advisory), the agent can call `policy_set`, and governance events live in memory only, so they are lost when the server restarts. Enforcement and persistence are in review ([#53](https://github.com/mnemopay/mnemopay-sdk/pull/53)).
+> **Enforcement depends on the server version.** In 1.19.x the MCP `charge`/`settle`/`refund` tools do not consult the active policy (`policy_evaluate` is advisory), the agent can call `policy_set`, and governance events live in memory only, so they are lost when the server restarts. From 2.0.0, money-moving tools are checked against the policy before they run (blocked, or queued for approval), `policy_set` needs `MNEMOPAY_APPROVER_TOKEN` and is disabled without it, and the governance chain is persisted and verified on load.
 
 ## Skills
 

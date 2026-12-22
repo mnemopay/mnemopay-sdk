@@ -10,11 +10,12 @@
 // - MnemoPay does not intercept your agent's tools by itself. The gate is the
 //   `gate()` function below: your code calls evaluateAction() before acting and
 //   refuses when the verdict says so.
-// - verifyBundle() proves the bundle is internally consistent (an edited event no
-//   longer matches the Merkle root). It does not prove who produced the bundle:
-//   someone who edits an event AND recomputes the root passes. For evidence a third
-//   party can trust, sign events (AuditChain's `signer` option) and anchor the root
-//   outside your own systems (see docs/AUDIT-BUNDLES.md).
+// - The bundle is signed with an Ed25519 key and verified with `trustedSigners`, so an
+//   edited, truncated, re-signed or unsigned copy fails. Without a signature,
+//   verifyBundle() only proves internal consistency: anyone who can edit the file can
+//   change or drop events and recompute the root. A signature proves which key
+//   signed, not that the key holder told the truth or kept every bundle; for that,
+//   also anchor the root somewhere you do not control (see docs/AUDIT-BUNDLES.md).
 
 import {
   compilePolicy,
@@ -24,7 +25,9 @@ import {
   routeVerdict,
   AuditChain,
   verifyBundle,
+  signBundle,
 } from "@mnemopay/sdk/governance";
+import { mintDid } from "@mnemopay/sdk/identity";
 
 // 1. A policy you own. Rules are checked in order; the first block wins.
 const policyDoc = {
@@ -40,7 +43,9 @@ const lint = lintPolicy(policyDoc);
 if (!lint.ok) throw new Error("policy has errors: " + JSON.stringify(lint.issues));
 const policy = compilePolicy(policyDoc);
 
-const chain = new AuditChain(); // pass { path: "./audit/agent.jsonl", strict: true } to persist
+// Ed25519 did:mp key. In production load it from your secret store; never log it.
+const signingKey = mintDid();
+const chain = new AuditChain({ signingKey }); // add path: "./audit/agent.jsonl", strict: true to persist
 const approvals = new InMemoryApprovalStore();
 chain.emit("policy.set", { policy_id: policyDoc.id, version: policyDoc.version });
 
@@ -82,13 +87,26 @@ const result = pay(120, "vendor");
 chain.emit("action.executed", { target: invoice.target, usd: invoice.estimated_usd, result, approval_id: decision.id });
 console.log("vendor invoice $120 -> approved by", decision.decided_by, "and executed");
 
-// 5. Export the audit bundle and verify it.
+// 5. Export the signed bundle and verify it, pinning which key must have signed it.
 const bundle = chain.toBundle({ agent: "quickstart-agent", operator: "example-co" });
-console.log(`bundle: ${bundle.events.length} events, merkle_root ${bundle.merkle_root.slice(0, 16)}...`);
-console.log("verify(bundle) ->", JSON.stringify(verifyBundle(bundle)));
+console.log(`bundle: ${bundle.events.length} events, signed by ${bundle.signature.did === signingKey.did ? "our key" : "?"}`);
+const verify = (b) => verifyBundle(b, { trustedSigners: [signingKey.did] });
+const show = (r) => (r.ok ? `ok (${r.format}, signed: ${r.signed})` : `FAILED: ${r.reason}`);
+console.log("verify(bundle) ->", show(verify(bundle)));
 
-// 6. Edit one event (shrink the approved $120 to $12) and verify again.
-const tampered = JSON.parse(JSON.stringify(bundle));
-const executed = tampered.events.find((e) => e.kind === "action.executed" && e.payload.usd === 120);
-executed.payload.usd = 12;
-console.log("verify(tampered) ->", JSON.stringify(verifyBundle(tampered)));
+// 6. Four ways to tamper with it. Each one fails.
+const copy = () => JSON.parse(JSON.stringify(bundle));
+
+const edited = copy(); // shrink the approved $120 to $12
+edited.events.find((e) => e.kind === "action.executed" && e.payload.usd === 120).payload.usd = 12;
+console.log("edited event ->", show(verify(edited)));
+
+const truncated = copy(); // drop the last event
+truncated.events.pop();
+console.log("truncated ->", show(verify(truncated)));
+
+const { signature: _sig, ...unsigned } = copy(); // strip the signature
+console.log("signature stripped ->", show(verify(unsigned)));
+
+const resigned = signBundle(unsigned, mintDid()); // valid signature, wrong key
+console.log("re-signed by another key ->", show(verify(resigned)));

@@ -14,7 +14,7 @@ npm init -y
 npm install @mnemopay/sdk
 ```
 
-Node 22 or newer. No signup and no infrastructure.
+Node 22 or newer; signing needs `@mnemopay/sdk` 2.0.0 or later. No signup and no infrastructure.
 
 ---
 
@@ -32,7 +32,9 @@ import {
   routeVerdict,
   AuditChain,
   verifyBundle,
+  signBundle,
 } from "@mnemopay/sdk/governance";
+import { mintDid } from "@mnemopay/sdk/identity";
 
 // 1. A policy you own. Rules are checked in order; the first block wins.
 const policyDoc = {
@@ -48,7 +50,9 @@ const lint = lintPolicy(policyDoc);
 if (!lint.ok) throw new Error("policy has errors: " + JSON.stringify(lint.issues));
 const policy = compilePolicy(policyDoc);
 
-const chain = new AuditChain(); // pass { path: "./audit/agent.jsonl", strict: true } to persist
+// Ed25519 did:mp key. In production load it from your secret store; never log it.
+const signingKey = mintDid();
+const chain = new AuditChain({ signingKey }); // add path: "./audit/agent.jsonl", strict: true to persist
 const approvals = new InMemoryApprovalStore();
 chain.emit("policy.set", { policy_id: policyDoc.id, version: policyDoc.version });
 
@@ -90,37 +94,56 @@ const result = pay(120, "vendor");
 chain.emit("action.executed", { target: invoice.target, usd: invoice.estimated_usd, result, approval_id: decision.id });
 console.log("vendor invoice $120 -> approved by", decision.decided_by, "and executed");
 
-// 5. Export the audit bundle and verify it.
+// 5. Export the signed bundle and verify it, pinning which key must have signed it.
 const bundle = chain.toBundle({ agent: "quickstart-agent", operator: "example-co" });
-console.log(`bundle: ${bundle.events.length} events, merkle_root ${bundle.merkle_root.slice(0, 16)}...`);
-console.log("verify(bundle) ->", JSON.stringify(verifyBundle(bundle)));
+console.log(`bundle: ${bundle.events.length} events, signed by ${bundle.signature.did === signingKey.did ? "our key" : "?"}`);
+const verify = (b) => verifyBundle(b, { trustedSigners: [signingKey.did] });
+const show = (r) => (r.ok ? `ok (${r.format}, signed: ${r.signed})` : `FAILED: ${r.reason}`);
+console.log("verify(bundle) ->", show(verify(bundle)));
 
-// 6. Edit one event (shrink the approved $120 to $12) and verify again.
-const tampered = JSON.parse(JSON.stringify(bundle));
-const executed = tampered.events.find((e) => e.kind === "action.executed" && e.payload.usd === 120);
-executed.payload.usd = 12;
-console.log("verify(tampered) ->", JSON.stringify(verifyBundle(tampered)));
+// 6. Four ways to tamper with it. Each one fails.
+const copy = () => JSON.parse(JSON.stringify(bundle));
+
+const edited = copy(); // shrink the approved $120 to $12
+edited.events.find((e) => e.kind === "action.executed" && e.payload.usd === 120).payload.usd = 12;
+console.log("edited event ->", show(verify(edited)));
+
+const truncated = copy(); // drop the last event
+truncated.events.pop();
+console.log("truncated ->", show(verify(truncated)));
+
+const { signature: _sig, ...unsigned } = copy(); // strip the signature
+console.log("signature stripped ->", show(verify(unsigned)));
+
+const resigned = signBundle(unsigned, mintDid()); // valid signature, wrong key
+console.log("re-signed by another key ->", show(verify(resigned)));
 ```
 <!-- quickstart:end -->
 
-Output (the Merkle root differs per run because event ids and timestamps do):
+Output:
 
 ```text
 wire $1,000,000 -> blocked (no-wire-transfers)
 api credits $40 -> executed
 vendor invoice $120 -> pending (approve-above-50)
 vendor invoice $120 -> approved by ops@example.com and executed
-bundle: 7 events, merkle_root 7cdf75f125814a6d...
-verify(bundle) -> {"ok":true}
-verify(tampered) -> {"ok":false,"reason":"root_mismatch"}
+bundle: 7 events, signed by our key
+verify(bundle) -> ok (v2, signed: true)
+edited event -> FAILED: root_mismatch
+truncated -> FAILED: count_mismatch
+signature stripped -> FAILED: missing_bundle_signature
+re-signed by another key -> FAILED: untrusted_signer
 ```
+
+Signed bundles need 2.0.0 or later. 1.19.x has no `signingKey` option, writes v1 bundles, and its `verifyBundle()` returns only `{ ok }`; verifiers on 1.19.x reject v2 bundles with `root_mismatch`, so upgrade verifiers before producers.
 
 ### What you just ran, and its limits
 
 - **The policy is yours and the gate is your code.** `evaluateAction()` is a pure, synchronous check (microseconds, no I/O). MnemoPay does not intercept tool calls by itself; any tool that skips `gate()` is ungoverned. The [Vercel AI SDK middleware](../README.md#governance-middleware-for-the-vercel-ai-sdk) does the wrapping for you.
 - **Approvals are out of band.** `InMemoryApprovalStore` is the reference store; requests do not expire on their own, and an approval is not bound to a single execution. Use a durable store and your own approver channel in production.
 - **The chain is in memory unless you give it a path.** `new AuditChain({ path, strict: true })` appends every event to a JSONL file and throws instead of continuing if a write fails.
-- **`verifyBundle()` checks internal consistency, not origin.** An edited event fails, as shown. Someone who edits an event *and* recomputes the root passes, and dropping events from the end is not detectable from the bundle alone. For evidence a third party can rely on, sign events (the `signer` option) and anchor the root somewhere you do not control (`@mnemopay/sdk/governance` ships an `anchorChainBundle` seam).
+- **Sign, and pin the signer.** `new AuditChain({ signingKey })` signs every bundle with an Ed25519 `did:mp` key; `verifyBundle(bundle, { trustedSigners: [did] })` (which implies `requireSignatures: true`) then rejects edited, truncated, unsigned and re-signed copies, as shown. Without a signature, `verifyBundle()` still returns `ok: true` for a consistent bundle, with an `UNSIGNED` warning: anyone who can edit the file can change or drop events and recompute the root. `requireSignatures` defaults to off because the MCP `audit_bundle_export` tool produces unsigned bundles.
+- **A signature is not a witness.** It proves which key signed, not that the key holder kept every bundle or did not sign a rewritten one. Anchor the root somewhere you do not control (`@mnemopay/sdk/governance` ships an `anchorChainBundle` seam) if that matters. Keep the private key out of logs and source control.
 - **Regulatory framing.** The bundle is supporting evidence shaped for EU AI Act record-keeping, not conformity. See [RECORD-KEEPING-MAPPING.md](./RECORD-KEEPING-MAPPING.md).
 
 ---
@@ -152,7 +175,7 @@ await agent.settle(tx.id);                               // status "completed"
 claude mcp add mnemopay -s user -- npx -y --package=@mnemopay/sdk mnemopay-mcp
 ```
 
-Read the "Current behaviour" note in the [README's MCP section](../README.md#mcp-server) first: in 1.19.x the MCP policy is advisory and governance events are not persisted.
+Read the enforcement note in the [README's MCP section](../README.md#mcp-server) first: in 1.19.x the MCP policy is advisory and governance events are not persisted; from 2.0.0 money-moving tools are enforced, `policy_set` needs `MNEMOPAY_APPROVER_TOKEN` (and is disabled without it), and the governance chain is persisted.
 
 ---
 

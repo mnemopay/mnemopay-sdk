@@ -88,7 +88,7 @@ Five files, deterministic order:
 
 `mission.json` includes a `retention.retainUntil` ISO timestamp computed from `retentionMonths` so your archival system knows when (or whether) the record can be deleted. The default is 6 months: the floor in Arts. 19 and 26(6), not a ceiling. Financial-services firms keep these logs under their sector record-keeping rules, and other regimes set longer periods (for example Colorado SB26-189 requires records for at least 3 years).
 
-`retention.legalBasis` is a plain-language label, not a legal opinion. From the release after 1.19.1 it reads "Supporting evidence for EU AI Act Article 12 record-keeping (retention under Arts. 19 and 26(6): at least six months). Not a conformity assessment." (1.19.1 and earlier wrote "EU AI Act Article 12 — automatic logging requirement".) Because it is inside `mission.json`, the change alters `bundleSha256` for otherwise identical input.
+`retention.legalBasis` is a plain-language label, not a legal opinion. From 2.0.0 it reads "Supporting evidence for EU AI Act Article 12 record-keeping (retention under Arts. 19 and 26(6): at least six months). Not a conformity assessment." (1.19.x and earlier wrote "EU AI Act Article 12 — automatic logging requirement".) Because it is inside `mission.json`, the change alters `bundleSha256` for otherwise identical input.
 
 ---
 
@@ -127,7 +127,7 @@ async function verifyBundle(dir: string, expectedDigest: string) {
 The chain in `chain.txt` is the audit-side proof: every event in `events.json` re-hashes to the next entry, so editing a recorded event breaks the chain at that event and `MerkleAudit.fromJSON({ events, chain }).verify()` returns `false`. Know the limits:
 
 - **Truncation is not detectable from the bundle alone.** Dropping events from the end leaves a shorter chain that still verifies. Record `bundleSha256` (or the last chain hash) somewhere outside your own control if you need to detect that.
-- **Whoever holds the data can regenerate a consistent chain.** Nothing in the bundle is signed, so the chain shows the contents are self-consistent, not who produced them.
+- **Whoever holds the data can regenerate a consistent chain.** Nothing in this mission bundle is signed, so the chain shows the contents are self-consistent, not who produced them. If you need signed evidence, record the mission's events in an `AuditChain({ signingKey })` as well (2.0.0+): its v2 bundles carry an Ed25519 signature, and `verifyBundle(bundle, { trustedSigners: [did] })` rejects edited, truncated, unsigned and re-signed copies. See [QUICKSTART](./QUICKSTART.md).
 - **`mission.json`'s `chainVerified` is computed in-process.** Re-verify from `events.json` + `chain.txt` (as above) rather than trusting the flag.
 
 ---

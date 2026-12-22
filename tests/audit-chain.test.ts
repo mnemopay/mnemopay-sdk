@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AuditChain, verifyBundle, canonicalize, sha256Hex } from "../src/governance/audit-chain.js";
+import { AuditChain, verifyBundle, canonicalize, rfc6962MerkleRoot } from "../src/governance/audit-chain.js";
 
 describe("AuditChain.emit", () => {
   it("assigns monotonic sequence ids starting at 0", () => {
@@ -66,7 +66,8 @@ describe("rollMerkleRoot + verifyBundle", () => {
       ...bundle,
       events: bundle.events.map((e) => ({ ...e, signature: "bad-sig" })),
     };
-    const root = sha256Hex(canonicalize(tampered.events[0]!));
+    // v2 root = RFC 6962 leaf hash for a single event
+    const root = rfc6962MerkleRoot([Buffer.from(canonicalize(tampered.events[0]!), "utf8")]);
     const r = verifyBundle(
       { ...tampered, merkle_root: root },
       { verifyEventSignature: (e) => e.signature === "good-sig" },

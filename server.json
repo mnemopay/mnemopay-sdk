@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.mnemopay/sdk",
   "title": "MnemoPay",
-  "description": "Governance and audit layer for AI agents: policy, approvals, tamper-evident audit chains.",
+  "description": "Governance and audit layer for AI agents: policy verdicts, approvals, hash-chained audit logs.",
   "repository": {
     "url": "https://github.com/mnemopay/mnemopay-sdk",
     "source": "github"

@@ -127,8 +127,11 @@ try {
     "wire $1,000,000 -> blocked (no-wire-transfers)",
     "api credits $40 -> executed",
     "vendor invoice $120 -> pending (approve-above-50)",
-    'verify(bundle) -> {"ok":true}',
-    'verify(tampered) -> {"ok":false',
+    "verify(bundle) -> ok (v2, signed: true)",
+    "edited event -> FAILED: root_mismatch",
+    "truncated -> FAILED: count_mismatch",
+    "signature stripped -> FAILED: missing_bundle_signature",
+    "re-signed by another key -> FAILED: untrusted_signer",
   ]) {
     if (!qs.includes(expected)) throw new Error(`quickstart output missing "${expected}":\n${qs}`);
   }
