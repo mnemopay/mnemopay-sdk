@@ -2,7 +2,11 @@
 
 FiscalGate is the budget-side governance primitive. Every charter run **reserves the full budget up-front**, executes the agent loop, and only **settles the actual spend** at the end. Over-budget runs return `status: "halted"` with the budget released; errors return `status: "error"` with the budget released. Nothing leaks.
 
-This is the layer above any payment rail — Stripe, Lightning, AP2 — that prevents an agent from spending past its declared cap, no matter how confused or compromised the model loop becomes.
+This is the layer above any payment rail — Stripe, Lightning, AP2 — that decides whether a mission's reported spend is settled.
+
+> **The budget check is post-hoc.** `runMission` compares the agent's reported `spentUsd` with `budget.maxUsd` only *after* `agents.run()` returns. It cannot stop spend that happens inside the agent loop, and on `halted` nothing is clawed back — the hold is released and the overspend is reported. To cap spend *as it happens*, enforce inside the loop: route every paid call through `evaluateAction` (see "Per-tool sub-cap" below) or a rail that draws down the reserved hold.
+>
+> **It fails closed on bad numbers.** A `maxUsd` (or `approvalThresholdUsd` / `perToolMaxUsd`, when present) that is not a finite number `>= 0` is rejected by `validateCharter` and by `runMission` before anything is reserved. A reported `spentUsd` that is not a finite number `>= 0` (NaN, negative, Infinity) is never settled: the mission returns `status: "error"` and the hold is released.
 
 ---
 
@@ -35,7 +39,7 @@ const charter: Charter = {
 const validated = validateCharter(charter); // throws on bad shape
 ```
 
-Required fields: `name`, `goal`, `budget.maxUsd`, non-empty `agents[]`, `outputs[]`. Everything else is optional.
+Required fields: `name`, `goal`, `budget.maxUsd` (finite, `>= 0`), non-empty `agents[]`, `outputs[]`. Everything else is optional; budget amounts that are present must be finite and `>= 0`.
 
 ---
 
@@ -79,9 +83,10 @@ What happens on each status:
 | --------- | ----------- | ----------------------------------------------- |
 | `ok`      | `settle()`  | Agent finished within budget                    |
 | `halted`  | `release()` | Agent's `spentUsd` exceeded `budget.maxUsd`     |
-| `error`   | `release()` | Agent loop threw                                |
+| `error`   | `release()` | Agent loop threw, or reported a `spentUsd` that is not a finite number `>= 0` |
+| `error`   | none        | Budget invalid (NaN / negative / Infinity) — refused before `reserve()` |
 
-No matter the path, the hold is resolved — no leaked reservations. The Merkle audit chain records `mission.start`, `budget.reserved`, `mission.complete` or `budget.exceeded` or `mission.error`, plus whatever events your agent loop emits via `audit.record(...)`.
+An `AbortSignal` that fires after `reserve()` releases the hold and then throws `Mission aborted`. No matter the path, the hold is resolved — no leaked reservations. The Merkle audit chain records `mission.start`, `budget.reserved`, `mission.complete` or `budget.exceeded` or `mission.error`, plus whatever events your agent loop emits via `audit.record(...)`.
 
 ---
 

@@ -88,6 +88,11 @@ export interface ActionUpdate {
 
 const EVENT_PREFIX = "action.";
 
+/** Statuses after which an action accepts no further changes (except the one undo below). */
+const TERMINAL: ReadonlySet<ActionStatus> = new Set(["completed", "failed", "blocked", "rolled_back"]);
+/** Terminal statuses that may still be rolled back once (undoing a finished action). */
+const ROLLBACKABLE: ReadonlySet<ActionStatus> = new Set(["completed", "failed"]);
+
 /**
  * Typed action ledger. Wraps an AuditChain — every begin/update/approval/end
  * is emitted as an `action.*` event so the Merkle root covers the full
@@ -136,12 +141,20 @@ export class ActionLedger {
 
   /** Append usage onto an in-flight action (dedupes arrays, adds cost). */
   update(actionId: string, patch: ActionUpdate): AgentActionRecord {
-    const rec = this.require(actionId);
+    const rec = this.requireOpen(actionId, "update");
+    if (patch.cost_usd !== undefined) {
+      // NaN/negative/Infinity used to poison cost_usd permanently (NaN + x = NaN).
+      if (typeof patch.cost_usd !== "number" || !Number.isFinite(patch.cost_usd) || patch.cost_usd < 0) {
+        throw new RangeError(
+          `action-ledger: cost_usd must be a finite number >= 0 (got ${String(patch.cost_usd)})`,
+        );
+      }
+    }
     if (patch.tools_used) rec.tools_used = dedupe([...rec.tools_used, ...patch.tools_used]);
     if (patch.memories_used) rec.memories_used = dedupe([...rec.memories_used, ...patch.memories_used]);
     if (patch.files_accessed) rec.files_accessed = dedupe([...rec.files_accessed, ...patch.files_accessed]);
     if (patch.sites_visited) rec.sites_visited = dedupe([...rec.sites_visited, ...patch.sites_visited]);
-    if (typeof patch.cost_usd === "number") rec.cost_usd += patch.cost_usd;
+    if (patch.cost_usd !== undefined) rec.cost_usd += patch.cost_usd;
     if (patch.plan) rec.plan = patch.plan;
     if (patch.rollback) rec.rollback = patch.rollback;
     this.chain.emit(`${EVENT_PREFIX}update`, { action_id: actionId, ...patch });
@@ -150,7 +163,7 @@ export class ActionLedger {
 
   /** Record that this action opened an approval request and is now waiting. */
   awaitApproval(actionId: string, approval_id: string): AgentActionRecord {
-    const rec = this.require(actionId);
+    const rec = this.requireOpen(actionId, "awaitApproval");
     rec.status = "awaiting_approval";
     rec.approvals.push({ approval_id, status: "pending" });
     this.chain.emit(`${EVENT_PREFIX}approval.requested`, { action_id: actionId, approval_id });
@@ -180,7 +193,7 @@ export class ActionLedger {
   }
 
   markExecuting(actionId: string): AgentActionRecord {
-    const rec = this.require(actionId);
+    const rec = this.requireOpen(actionId, "markExecuting");
     rec.status = "executing";
     this.chain.emit(`${EVENT_PREFIX}executing`, { action_id: actionId });
     return rec;
@@ -208,6 +221,14 @@ export class ActionLedger {
     fields: { result?: string; error?: string },
   ): AgentActionRecord {
     const rec = this.require(actionId);
+    // Terminal-state guard: complete() then fail() used to silently flip the
+    // status. The only transition out of a terminal state is a single undo
+    // (completed/failed → rolled_back).
+    if (TERMINAL.has(rec.status) && !(status === "rolled_back" && ROLLBACKABLE.has(rec.status))) {
+      throw new Error(
+        `action-ledger: ${actionId} is already in terminal status "${rec.status}"; cannot move to "${status}"`,
+      );
+    }
     rec.status = status;
     if (fields.result != null) rec.result = fields.result;
     if (fields.error != null) rec.error = fields.error;
@@ -235,6 +256,14 @@ export class ActionLedger {
   /** Raw lifecycle events from the underlying chain. */
   events(): readonly ChainEvent[] {
     return this.chain.events();
+  }
+
+  private requireOpen(actionId: string, op: string): AgentActionRecord {
+    const rec = this.require(actionId);
+    if (TERMINAL.has(rec.status)) {
+      throw new Error(`action-ledger: ${actionId} is in terminal status "${rec.status}"; ${op} refused`);
+    }
+    return rec;
   }
 
   private require(actionId: string): AgentActionRecord {

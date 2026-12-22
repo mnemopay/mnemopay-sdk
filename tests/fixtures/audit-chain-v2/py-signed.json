@@ -1,0 +1,104 @@
+{
+  "generator": "mnemopay (Python) AuditChain v2, fix/bundle-verify",
+  "note": "Throwaway test key; only public material is included. 5 events (odd count exercises RFC 6962 promotion), sequence_start 3, per-event + bundle Ed25519 signatures.",
+  "key": {
+    "did": "did:mp:086b3f808bc665beb5d166e522d2bac4",
+    "public_key": "302a300506032b657003210064d77859e71ea4953230a8d986a73660eb400733319f05b84398947b3aac25dd"
+  },
+  "expected_merkle_root": "372d0ca609a5badaa5f2f26c6db9371537716cc2389f8607350c21af7b533580",
+  "bundle": {
+    "version": 2,
+    "built_at": "2026-12-22T18:16:26.151Z",
+    "meta": {
+      "producer": "mnemopay (Python) fixture generator"
+    },
+    "events": [
+      {
+        "id": "b8a3158c-b6fd-4bf3-8609-89d92715a2bc",
+        "sequence": 3,
+        "occurred_at": "2026-12-22T18:16:26.144Z",
+        "kind": "mission.start",
+        "payload": {
+          "charter": "cross-runtime",
+          "budget": {
+            "maxUsd": 10,
+            "approvalThresholdUsd": 2.5
+          }
+        },
+        "signature": "RjaMfGdaliQTNUHATaJvYT1GUm0FcoCiBLMs5e173NK/QMG8W/2z/QFxY+sPNpxwRiqU2punfYbrEmweVP5pCg=="
+      },
+      {
+        "id": "b3b6fcc1-34d0-4f0c-aa8b-a7516ad602d9",
+        "sequence": 4,
+        "occurred_at": "2026-12-22T18:16:26.146Z",
+        "kind": "llm.call",
+        "payload": {
+          "note": "café 😀 \u0007  ",
+          "tokens": 1234,
+          "tiny": 1.5e-07,
+          "big": 1e+21
+        },
+        "parent_id": "b8a3158c-b6fd-4bf3-8609-89d92715a2bc",
+        "signature": "L3fILzpxrqOvENfzKN1Y8fO2JYixiEvUu/UB65t3t8GIQUcjAE1oCIB6FdhTQ4ybA+RMmujRLkdR0vn+hHGFCA=="
+      },
+      {
+        "id": "f507d37a-a54a-4ac4-8fe8-8ad2675b67a7",
+        "sequence": 5,
+        "occurred_at": "2026-12-22T18:16:26.148Z",
+        "kind": "payment.settled",
+        "payload": {
+          "amount": 42.42,
+          "currency": "USD",
+          "tags": [
+            "a",
+            null,
+            "b"
+          ]
+        },
+        "signature": "1vCaP/axGbaVyiaJl67bMu5fRkPS1vD3BszAiALYy5IKdmd7PpKuQgpn8PTSKPScwotiH+srjMlMIEkiMbYHBA=="
+      },
+      {
+        "id": "8a669863-4b4b-4f0a-854c-0859bb8dd905",
+        "sequence": 6,
+        "occurred_at": "2026-12-22T18:16:26.149Z",
+        "kind": "policy.verdict",
+        "payload": {
+          "allowed": false,
+          "reason": "needs_approval",
+          "nested": {
+            "z": 1,
+            "a": [
+              1,
+              2,
+              {
+                "y": true
+              }
+            ]
+          }
+        },
+        "signature": "C4YvvClDazluVutcpIV4cbb1h/3C9mhzzLkif6dvcGxQrKZWTeA1wJmHPlIutv2/QV7FVwZnxNacZ42hNCRwCw=="
+      },
+      {
+        "id": "e7bf1e82-a8ba-4446-aeb2-b6ceca6894c2",
+        "sequence": 7,
+        "occurred_at": "2026-12-22T18:16:26.149Z",
+        "kind": "mission.end",
+        "payload": {
+          "ok": true,
+          "empty": {}
+        },
+        "signature": "R8dABDlKAvq8lI9QIKPskTKJ+vSsDeTKMTNYDf7q2jUCCkb+K3q2oyj2FCVzYhICxnJGp7Ja6VKxEE5EH2i1Cw=="
+      }
+    ],
+    "merkle_root": "372d0ca609a5badaa5f2f26c6db9371537716cc2389f8607350c21af7b533580",
+    "event_count": 5,
+    "first_sequence": 3,
+    "last_sequence": 7,
+    "signature": {
+      "alg": "Ed25519",
+      "did": "did:mp:086b3f808bc665beb5d166e522d2bac4",
+      "public_key": "302a300506032b657003210064d77859e71ea4953230a8d986a73660eb400733319f05b84398947b3aac25dd",
+      "value": "T8tBWrU/2awXA+DApNQsuBTiiHCtt3njweyavSTAU9jkvK97j9UzH+JbrQ3ZoO+UJLgzwhKAFy8ADv3BjMATAQ=="
+    }
+  }
+}
