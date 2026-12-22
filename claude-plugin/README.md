@@ -21,6 +21,12 @@ Governance and audit tools for agents that take consequential actions: policy ve
 
 ## Setup
 
+Install in Claude Code:
+
+```
+/plugin install mnemopay --marketplace mnemopay/mnemopay-sdk
+```
+
 The plugin bundles the MnemoPay MCP server. No additional configuration needed — install the plugin and the server runs automatically via `npx -y --package=@mnemopay/sdk mnemopay-mcp`.
 
 ### Optional environment variables
