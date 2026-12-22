@@ -1,7 +1,7 @@
 {
   "name": "mnemopay",
-  "description": "Governance and audit for AI agents inside Claude Code: policy-checked actions, human approvals, spend caps, tamper-evident audit chain (EU AI Act Article 12 export), plus governed memory and payment rails.",
-  "version": "1.3.0",
+  "description": "Governance and audit for AI agents inside Claude Code: fail-closed policy on money-moving tools, human approvals, spend caps, signed hash-chained audit logs and Article 12-shaped evidence bundles, plus governed memory and payment rails.",
+  "version": "2.0.0",
   "author": {
     "name": "Jeremiah Omiagbo",
     "url": "https://github.com/mnemopay"
