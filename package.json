@@ -2,7 +2,7 @@
   "name": "@mnemopay/sdk",
   "mcpName": "com.mnemopay/sdk",
   "version": "1.19.1",
-  "description": "Governance and audit infrastructure for AI agents: charter-scoped missions, policy enforcement, human-in-the-loop approvals, tamper-evident audit chains, and EU AI Act Article 12 bundles - for money-moving and operational actions alike.",
+  "description": "Governance and audit infrastructure for AI agents: charter-scoped missions, policy verdicts, human-in-the-loop approvals, hash-chained audit logs, and EU AI Act Article 12-shaped evidence bundles - for money-moving and operational actions alike.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -177,6 +177,7 @@
     }
   },
   "bin": {
+    "sdk": "dist/mcp/server.js",
     "mnemopay-mcp": "dist/mcp/server.js",
     "mnemopay-setup": "dist/cli/setup.js",
     "mnemopay-dashboard": "dist/cli/dashboard.js"
@@ -186,6 +187,9 @@
     "README.md",
     "LICENSE"
   ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "node scripts/clean-dist.mjs && tsc",
     "test": "vitest run",
@@ -193,6 +197,7 @@
     "bench": "vitest bench --run",
     "bench:governance": "vitest bench --run tests/bench/governance-latency.bench.ts",
     "lint": "tsc --noEmit",
+    "smoke:packed": "node scripts/smoke-packed.mjs",
     "prepublishOnly": "npm run build"
   },
   "publishConfig": {
@@ -268,12 +273,14 @@
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=0.20.0",
     "@google/generative-ai": ">=0.21.0",
+    "@huggingface/transformers": ">=3.0.0",
     "@langchain/core": ">=0.2.0",
     "@langchain/langgraph": ">=0.1.0",
     "@langchain/openai": ">=0.1.0",
     "@mnemopay/browser": ">=0.1.0-alpha.0",
     "openai": ">=4.0.0",
     "pg": ">=8.0.0",
+    "stripe": ">=10.0.0",
     "zod": ">=3.22.0"
   },
   "peerDependenciesMeta": {
@@ -304,29 +311,29 @@
     "stripe": {
       "optional": true
     },
-    "better-sqlite3": {
+    "pg": {
       "optional": true
     },
-    "pg": {
+    "@huggingface/transformers": {
       "optional": true
     }
   },
   "devDependencies": {
+    "@huggingface/transformers": "^4.2.0",
     "@langchain/core": "^0.3.0",
+    "@types/express": "^4.17.21",
     "@types/node": "^25.5.0",
+    "dotenv": "^17.4.2",
+    "stripe": "^18.5.0",
     "typescript": "^5.5.0",
     "vitest": "^2.0.0",
     "zod": "^3.23.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "@types/express": "^4.17.21",
-    "better-sqlite3": "^12.9.0",
-    "dotenv": "^17.4.2",
-    "express": "^4.21.0",
-    "stripe": "^18.5.0"
+    "express": "^4.21.0"
   },
   "optionalDependencies": {
-    "@huggingface/transformers": "^4.2.0"
+    "better-sqlite3": "^12.9.0"
   }
 }

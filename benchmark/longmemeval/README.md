@@ -130,7 +130,7 @@ RECALL_STRATEGY=hybrid OPENAI_API_KEY=your-key bash run.sh oracle
 
 ## Requirements
 
-- Node.js 18+
+- Node.js 22+
 - Python 3.8+ (for LongMemEval's evaluation scripts)
 - `ANTHROPIC_API_KEY` for answer generation
 - `OPENAI_API_KEY` for GPT-4o judge evaluation

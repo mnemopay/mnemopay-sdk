@@ -7,10 +7,12 @@
  * (policy verdicts, action ledger, audit bundles) + memory + wallet instantly.
  *
  * Usage:
- *   npx @mnemopay/mcp-server                         # stdio, essentials (default)
- *   npx @mnemopay/mcp-server --tools=all             # all 95 tools
- *   npx @mnemopay/mcp-server --tools=memory,wallet   # memory + wallet only
- *   npx @mnemopay/mcp-server --http                  # HTTP mode (port from PORT, default 3200)
+ *   npx -y --package=@mnemopay/sdk mnemopay-mcp                       # stdio, essentials (default)
+ *   npx -y --package=@mnemopay/sdk mnemopay-mcp --tools=all           # all 95 tools
+ *   npx -y --package=@mnemopay/sdk mnemopay-mcp --tools=memory,wallet # memory + wallet only
+ *   npx -y --package=@mnemopay/sdk mnemopay-mcp --http                # HTTP mode (port from PORT, default 3200)
+ *   (`npx -y @mnemopay/sdk` also works from 2.0.0, via the `sdk` bin alias.
+ *   For MNEMOPAY_PAYMENT_RAIL=stripe add `--package=stripe`: it is an optional peer.)
  *
  * Tool groups (pass via --tools=... or MNEMOPAY_TOOLS env var):
  *   essentials  governance + memory + wallet + tx   (default — 25 tools)

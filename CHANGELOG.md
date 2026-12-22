@@ -169,6 +169,73 @@ Fixed:
 - `audit_bundle_export` / `audit_bundle_verify` descriptions now state what a signed, pinned v2 bundle does and
   does not prove (they used to promise detection of any altered, removed or reordered event).
 
+### Install, docs and claims (PR #55; this release is 2.0.0)
+
+BREAKING:
+- `"engines": { "node": ">=22" }`. Node 20 is no longer tested (CI runs Node 22 and 24); npm warns on older
+  Node by default and refuses with `engine-strict`.
+- `stripe` is no longer a runtime dependency. It is an optional peer dependency (`>=10.0.0`, the oldest major
+  checked: `StripeRail` and `StripeMPPRail` reach Stripe's API on stripe 10, 12, 14, 17 and 18). If you use
+  either Stripe rail, add `stripe` to your own dependencies; without it the rails throw "Stripe package not
+  installed. Run: npm install stripe". The repo's Dockerfile installs it for the hosted server. The MCP
+  server with `MNEMOPAY_PAYMENT_RAIL=stripe` refuses to start with that message unless stripe is present:
+  launch it with `npx -y --package=@mnemopay/sdk --package=stripe mnemopay-mcp`.
+- `@huggingface/transformers` is no longer installed by default (it was an optionalDependency): optional peer
+  `>=3.0.0`. `embeddingProvider: "bge"` and `CrossEncoderReranker` need `npm install @huggingface/transformers`.
+- New generic bin name `sdk` (alias of `mnemopay-mcp`), so `npx @mnemopay/sdk` can pick an executable. A
+  project that depends on `@mnemopay/sdk` now gets `node_modules/.bin/sdk`; if another dependency also ships
+  an `sdk` bin, one shadows the other. Use `mnemopay-mcp` in scripts.
+
+Fixed:
+- `npx @mnemopay/sdk` and `npx -y @mnemopay/sdk` (the README, the Claude Code plugin and several
+  integrations used this form) failed with "could not determine executable to run": the package had
+  three bins and none named `sdk`. Added an `sdk` bin alias for the MCP server. Docs and the plugin
+  now use `npx -y --package=@mnemopay/sdk mnemopay-mcp`, which also works on 1.19.x and earlier.
+  The README's `npx @mnemopay/sdk init` is gone (the server has no `init`); setup and dashboard help
+  text and the OpenClaw skill now name their own bins (`mnemopay-setup`, `mnemopay-dashboard`).
+- A fresh `npm install @mnemopay/sdk` was 530 MB (215 packages) because `@huggingface/transformers`
+  (ONNX runtime) was an optionalDependency, which npm installs by default. It is now an optional peer
+  dependency; local BGE embeddings and the reranker tell you to `npm install @huggingface/transformers`.
+  Fresh install of the packed tarball: about 35–45 MB depending on platform (measured on Windows: 35 MB of files, 44 MB on disk,
+  162 packages), down from 530 MB / 215 packages.
+- README hero snippet did not compile (`FiscalGate` is not exported, `Charter` is type-only) and crashed
+  at `settle()` (30-minute settlement hold). The Vercel AI SDK example imported `AuditChain`,
+  `InMemoryApprovalStore` and `defaultEuAiActPolicy` from the package root, where they are undefined;
+  they come from `@mnemopay/sdk/governance`.
+- docs/AUDIT-BUNDLES.md's bundle verifier left `manifest.json` out of the digest, so it reported
+  "bundle digest mismatch" on every genuine bundle.
+- Removed the dead `mnemopay-landing.fly.dev` "hosted gateway" from QUICKSTART and RECALL.
+
+Changed:
+- Dependencies (see BREAKING above for `stripe` and `@huggingface/transformers`): `better-sqlite3` moved to
+  optionalDependencies, so it still installs by default but a
+  failed native build no longer fails the whole install; `@types/express` and the unused `dotenv` moved
+  to devDependencies. `express` stays a dependency (the `--http` path imports it without a guard).
+- Dockerfiles use `node:22-slim` (were `node:20-slim`); the server image installs `stripe` separately.
+- Quickstart is now governance-first (policy, blocked action, approval, audit bundle, verify) and lives in
+  `examples/governance-quickstart.mjs`. `docs/QUICKSTART.md` embeds it verbatim and a test enforces that;
+  CI runs it from the repo and from a packed tarball (`npm run smoke:packed`).
+- Claims brought in line with mnemopay.com: bundles are "Article 12-shaped" supporting evidence, not
+  conformity; the high-risk obligations apply from 2 Dec 2027 (Annex III) / 2 Aug 2028 (Annex I). The
+  README no longer calls MerkleAudit "tamper-evident" without saying what it does not detect
+  (truncation, re-rooting), and "100% adversarial detection" now says it was one attack class
+  (duplicate-charge replays) in the 1.3.1 runs. The README and plugin docs say what the MCP server does in
+  1.19.x (advisory policy, agent-callable `policy_set`, in-memory governance events) and from 2.0.0.
+- The governance quickstart signs its bundle (`AuditChain({ signingKey })`) and verifies with
+  `trustedSigners`, showing edited, truncated, unsigned and re-signed copies failing. Docs that said
+  truncation is undetectable now say so only for unsigned bundles.
+- `buildArticle12Bundle()`'s `retention.legalBasis` now reads "Supporting evidence for EU AI Act
+  Article 12 record-keeping (retention under Arts. 19 and 26(6): at least six months). Not a conformity
+  assessment." (was "EU AI Act Article 12 — automatic logging requirement"). This changes `bundleSha256` for otherwise identical input.
+- New docs/RECORD-KEEPING-MAPPING.md: which bundle fields support which record-keeping obligation
+  (EU AI Act Arts. 12, 19, 26; FCA; Colorado SB26-189), with the gaps left to the operator.
+
+CI:
+- Runs on pushes to `master` (it only triggered on `main`, which is not the default branch).
+- Tests on Node 22 and 24 instead of 20.
+- New packed-tarball smoke step: `npm pack`, install into an empty directory, answer an MCP `initialize`
+  through both documented `npx` forms, run the governance quickstart.
+
 ## [1.19.1] - 2026-12-14
 
 Changed:

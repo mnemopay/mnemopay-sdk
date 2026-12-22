@@ -30,7 +30,7 @@ The only safe root-import contexts are:
 
 1. **Application processes** (CLIs, web services, scripts) that are not themselves stdio MCP servers.
 2. **Test files** that want the full surface.
-3. The `@mnemopay/sdk` MCP server itself (you intentionally mount it via `npx @mnemopay/sdk`).
+3. The `@mnemopay/sdk` MCP server itself (you intentionally mount it via `npx -y --package=@mnemopay/sdk mnemopay-mcp`).
 
 ---
 

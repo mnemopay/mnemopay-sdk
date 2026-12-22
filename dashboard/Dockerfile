@@ -2,7 +2,7 @@
 # Invoke via: fly deploy --config dashboard/fly.toml --dockerfile dashboard/Dockerfile
 # from the mnemopay-sdk repo root.
 
-FROM node:20-slim AS sdk-build
+FROM node:22-slim AS sdk-build
 WORKDIR /sdk
 COPY package.json package-lock.json* tsconfig.json ./
 COPY scripts ./scripts
@@ -10,7 +10,7 @@ COPY src ./src
 RUN npm ci --ignore-scripts || npm install --ignore-scripts
 RUN npm run build
 
-FROM node:20-slim AS dashboard
+FROM node:22-slim AS dashboard
 WORKDIR /app
 # Build tools for native modules (better-sqlite3 prebuilt fallback compilation).
 # Required when npm install can't find a prebuilt binary for the current

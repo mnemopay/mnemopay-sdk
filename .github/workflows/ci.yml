@@ -4,25 +4,44 @@ name: ci
 # tests/ledger-audit.test.ts (audit-trail guarantees: compaction keeps recording,
 # tamper/strip/truncation detection, atomic settlement). A change that weakens
 # the ledger's audit guarantees fails here instead of shipping.
+#
+# The packed-tarball smoke test installs `npm pack` output into an empty
+# directory and runs the README's MCP launch commands and the governance
+# quickstart against it, so a broken `npx` entry point or a doc snippet that no
+# longer runs fails CI.
 
 on:
   push:
-    branches: [main]
+    # The default branch is `master`; `main` is kept for any fork that renames it.
+    branches: [master, main]
   pull_request:
   workflow_dispatch:   # run it by hand from the Actions tab on any branch
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    name: test (node ${{ matrix.node }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: ${{ matrix.node }}
           cache: npm
+      # @huggingface/transformers is a devDependency (optional peer for users), so its
+      # onnxruntime-node postinstall is no longer allowed to fail. Skip only its extra
+      # downloads (CUDA EP binaries); the CPU binaries ship inside the package.
       - run: npm ci
+        env:
+          npm_config_onnxruntime_node_install: skip
       - run: npm run lint
-      # dist/ is git-ignored, and tests/no-side-effect-on-root-import.test.ts runs the BUILT
-      # output, so a fresh checkout must build before testing.
+      # dist/ is git-ignored, and tests/no-side-effect-on-root-import.test.ts and
+      # tests/examples-governance-quickstart.test.ts run the BUILT output, so a
+      # fresh checkout must build before testing.
       - run: npm run build
+      - name: Packed-tarball smoke test (documented npx commands + governance quickstart)
+        run: npm run smoke:packed
       - run: npm test

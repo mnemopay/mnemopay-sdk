@@ -3,10 +3,14 @@ import { readFileSync } from "node:fs";
 import { loadTransformers } from "../src/recall/transformers.js";
 
 describe("optional @huggingface/transformers", () => {
-  it("is an optionalDependency, not a dependency (npm install --omit=optional skips ~470 MB)", () => {
+  it("is an optional peer dependency, never installed by default (~470 MB with onnxruntime)", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     expect(pkg.dependencies["@huggingface/transformers"]).toBeUndefined();
-    expect(pkg.optionalDependencies["@huggingface/transformers"]).toBeTruthy();
+    // optionalDependencies ARE installed by a plain `npm install`; that is what made
+    // a fresh install 530 MB. It must be an opt-in peer instead.
+    expect(pkg.optionalDependencies?.["@huggingface/transformers"]).toBeUndefined();
+    expect(pkg.peerDependencies["@huggingface/transformers"]).toBeTruthy();
+    expect(pkg.peerDependenciesMeta["@huggingface/transformers"]?.optional).toBe(true);
   });
 
   it("CONTROL: when installed, the real package loads", async () => {

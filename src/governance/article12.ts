@@ -2,12 +2,15 @@
  * EU AI Act Article 12 export bundle. Folded from
  * praetor/packages/core/src/article12.ts (commit 06a5aec) on 2026-05-06.
  *
- * Article 12 requires high-risk AI systems to keep automatically-generated logs
- * for ≥ 6 months. The bundle this writer emits is regulator-handable:
+ * Article 12 requires high-risk AI systems to be able to log events automatically;
+ * Articles 19 and 26(6) require providers/deployers to keep those logs for at least
+ * six months. Those duties apply from 2 Dec 2027 (Annex III) / 2 Aug 2028 (Annex I)
+ * under the Digital Omnibus. This bundle is Article 12-shaped supporting evidence,
+ * not a conformity assessment (no harmonised logging standard exists yet). Files:
  *   - mission.json   — mission metadata (charter, status, digest, retention)
  *   - events.json    — every audit event in chain order
  *   - events.csv     — same data flattened for spreadsheet review
- *   - chain.txt      — Merkle digest sequence (one hash per line)
+ *   - chain.txt      — hash-chain digest sequence (one hash per line)
  *   - manifest.json  — checksums of every file + retention policy + bundle version
  *
  * Caller is responsible for actually writing these to disk or a zip — this module
@@ -23,7 +26,7 @@ export interface Article12BundleInput {
   charter: Charter;
   result: MissionResult;
   audit: MerkleAudit;
-  /** Calendar months of retention. Defaults to 6 (Article 12 minimum). */
+  /** Calendar months of retention. Defaults to 6 (the Art. 19 / 26(6) floor; sector law may require longer). */
   retentionMonths?: number;
   /** Operator's own identifier — typically the company that deployed the agent. */
   operatorId?: string;
@@ -61,7 +64,8 @@ export function buildArticle12Bundle(input: Article12BundleInput): Article12Bund
       months: retentionMonths,
       startedAt: input.result.startedAt,
       retainUntil: addMonthsIso(input.result.startedAt, retentionMonths),
-      legalBasis: "EU AI Act Article 12 — automatic logging requirement",
+      legalBasis:
+        "Supporting evidence for EU AI Act Article 12 record-keeping (retention under Arts. 19 and 26(6): at least six months). Not a conformity assessment.",
     },
     chainVerified: input.audit.verify(),
   };

@@ -6,7 +6,7 @@
  * `Policy` once to a `CompiledPolicy` for hot-path use; the compiled form
  * is the only structure on the evaluation path.
  *
- * Designed for the EU AI Act August 2 enforcement timer: every tool call,
+ * Built to sit on the hot path of every agent step: every tool call,
  * LLM call, or external request can flow through `evaluateAction()` with
  * micro-second-level overhead per check, leaving headroom for the rest of
  * the agent loop.

@@ -154,7 +154,7 @@ if (verdict.status === "pending") {
         ↓
 [ MerkleAudit chain ] → cryptographic record of every step
         ↓
-[ Article 12 bundle ] → regulator-handable archive (see AUDIT-BUNDLES.md)
+[ Article 12 bundle ] → Article 12-shaped evidence for your archive (see AUDIT-BUNDLES.md)
 ```
 
 FiscalGate is **rail-agnostic** — the same charter runs against a Stripe rail in prod and a `MockPayments` adapter in tests with no code change.
@@ -163,6 +163,6 @@ FiscalGate is **rail-agnostic** — the same charter runs against a Stripe rail 
 
 ## Related
 
-- [`AUDIT-BUNDLES.md`](./AUDIT-BUNDLES.md) — turn a finished mission's audit chain into an EU AI Act Article 12 evidence bundle.
+- [`AUDIT-BUNDLES.md`](./AUDIT-BUNDLES.md) — turn a finished mission's audit chain into an Article 12-shaped evidence bundle (supporting evidence, not conformity).
 - [`src/governance/policies/eu-ai-act.ts`](../src/governance/policies/eu-ai-act.ts) — the default EU AI Act policy used by `defaultEuAiActPolicy()`.
 - [`MockPayments`](../src/governance/payments.ts) — drop-in `PaymentsAdapter` for tests.

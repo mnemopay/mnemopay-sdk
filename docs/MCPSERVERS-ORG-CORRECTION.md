@@ -6,7 +6,10 @@
 - **Repository:** https://github.com/mnemopay/mnemopay-sdk
 - **Website:** https://mnemopay.com
 - **Package:** `@mnemopay/sdk`
-- **Install:** `npx -y @mnemopay/sdk`
+- **Install:** `npx -y --package=@mnemopay/sdk mnemopay-mcp`
+  (the shorter `npx -y @mnemopay/sdk` works only from 2.0.0, which adds an
+  `sdk` bin alias; 1.19.x and earlier fail with "could not determine executable
+  to run")
 - **Description:** Trust OS for AI agents: governed memory, payments,
   reputation, approvals, browser and coding missions, organization controls,
   and audit evidence.

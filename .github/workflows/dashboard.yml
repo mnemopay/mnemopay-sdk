@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['20.x', '22.x']
+        node: ['22.x', '24.x']   # the SDK requires Node >= 22 since 2.0.0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

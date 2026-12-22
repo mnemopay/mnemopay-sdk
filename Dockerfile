@@ -10,7 +10,7 @@
 # be built from a stale or missing dist/, and what runs in production is exactly
 # what is in src/ at deploy time.
 
-FROM node:20-slim AS build
+FROM node:22-slim AS build
 WORKDIR /app
 
 # Install with dev dependencies: typescript is needed to compile.
@@ -28,11 +28,18 @@ RUN npm run build
 RUN test -f dist/mcp/server.js || (echo "build produced no dist/mcp/server.js" && exit 1)
 
 
-FROM node:20-slim
+FROM node:22-slim
 WORKDIR /app
 
 COPY package*.json ./
 RUN npm ci --omit=dev
+
+# stripe is an optional peer of the SDK since 2.0.0 (a devDependency in this repo),
+# so --omit=dev leaves it out, and `npm install stripe` here would be omitted for the
+# same reason. The hosted server can run the Stripe rail, so install it into its own
+# prefix and let require() find it through NODE_PATH.
+RUN npm install --prefix /opt/rails --no-save --no-audit --no-fund stripe@18.5.0
+ENV NODE_PATH=/opt/rails/node_modules
 
 COPY --from=build /app/dist ./dist
 
