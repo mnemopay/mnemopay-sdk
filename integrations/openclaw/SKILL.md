@@ -28,19 +28,19 @@ Give any AI agent persistent memory and a micropayment wallet. MnemoPay unifies 
 Auto-configure Claude Code hooks (session lifecycle, recall injection, auto-capture):
 
 ```bash
-npx @mnemopay/sdk setup
+npx -y --package=@mnemopay/sdk mnemopay-setup
 ```
 
 Add the MnemoPay MCP server:
 
 ```bash
-openclaw mcp set mnemopay '{"command":"npx","args":["-y","@mnemopay/sdk"],"env":{"MNEMOPAY_AGENT_ID":"openclaw-agent","MNEMOPAY_MODE":"quick"}}'
+openclaw mcp set mnemopay '{"command":"npx","args":["-y","--package=@mnemopay/sdk","mnemopay-mcp"],"env":{"MNEMOPAY_AGENT_ID":"openclaw-agent","MNEMOPAY_MODE":"quick"}}'
 ```
 
 For production mode (persistent Postgres + Redis storage):
 
 ```bash
-openclaw mcp set mnemopay '{"command":"npx","args":["-y","@mnemopay/sdk"],"env":{"MNEMOPAY_AGENT_ID":"openclaw-agent","MNEMOPAY_MODE":"production","MNEMO_URL":"http://localhost:8100","AGENTPAY_URL":"http://localhost:3100"}}'
+openclaw mcp set mnemopay '{"command":"npx","args":["-y","--package=@mnemopay/sdk","mnemopay-mcp"],"env":{"MNEMOPAY_AGENT_ID":"openclaw-agent","MNEMOPAY_MODE":"production","MNEMO_URL":"http://localhost:8100","AGENTPAY_URL":"http://localhost:3100"}}'
 ```
 
 Verify tools are available:

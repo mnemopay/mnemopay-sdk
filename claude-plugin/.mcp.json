@@ -2,7 +2,7 @@
   "mcpServers": {
     "mnemopay": {
       "command": "npx",
-      "args": ["-y", "@mnemopay/sdk"],
+      "args": ["-y", "--package=@mnemopay/sdk", "mnemopay-mcp"],
       "env": {
         "MNEMOPAY_PERSIST_DIR": ".mnemopay"
       }

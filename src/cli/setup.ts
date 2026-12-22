@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * npx @mnemopay/sdk setup
+ * npx -y --package=@mnemopay/sdk mnemopay-setup
  *
  * Auto-configures Claude Code hooks for MnemoPay session lifecycle:
  *   - Stop hook: blocks exit once, prompts Claude to save session summary
@@ -274,7 +274,7 @@ function main() {
   log("  • On each message  — Claude is reminded to recall relevant memories");
   log("  • After tool use   — git commits, publishes, writes auto-trigger memory saves\n");
   log("Make sure MnemoPay MCP is connected:");
-  log("  claude mcp add mnemopay -s user -- npx -y @mnemopay/sdk\n");
+  log("  claude mcp add mnemopay -s user -- npx -y --package=@mnemopay/sdk mnemopay-mcp\n");
 }
 
 main();

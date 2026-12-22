@@ -142,7 +142,7 @@ Local mode is the fastest path for prototyping and dogfooding. Hosted mode is wh
 // Hosted
 import { MnemoPayClient } from "@mnemopay/sdk/client";
 const client = new MnemoPayClient({
-  baseUrl: "https://mnemopay-landing.fly.dev",
+  baseUrl: process.env.MNEMOPAY_GATEWAY_URL!, // the gateway you run; there is no public default
   token: process.env.MNEMOPAY_TOKEN,
 });
 await client.remember("User prefers monthly billing");

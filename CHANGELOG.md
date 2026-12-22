@@ -4,6 +4,55 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+Fixed:
+- `npx @mnemopay/sdk` and `npx -y @mnemopay/sdk` (the README, the Claude Code plugin and several
+  integrations used this form) failed with "could not determine executable to run": the package had
+  three bins and none named `sdk`. Added an `sdk` bin alias for the MCP server. Docs and the plugin
+  now use `npx -y --package=@mnemopay/sdk mnemopay-mcp`, which also works on 1.19.1 and earlier.
+  The README's `npx @mnemopay/sdk init` is gone (the server has no `init`); setup and dashboard help
+  text and the OpenClaw skill now name their own bins (`mnemopay-setup`, `mnemopay-dashboard`).
+- A fresh `npm install @mnemopay/sdk` was 530 MB (215 packages) because `@huggingface/transformers`
+  (ONNX runtime) was an optionalDependency, which npm installs by default. It is now an optional peer
+  dependency; local BGE embeddings and the reranker tell you to `npm install @huggingface/transformers`.
+  Measured fresh install of the packed tarball: about 44 MB, 162 packages.
+- README hero snippet did not compile (`FiscalGate` is not exported, `Charter` is type-only) and crashed
+  at `settle()` (30-minute settlement hold). The Vercel AI SDK example imported `AuditChain`,
+  `InMemoryApprovalStore` and `defaultEuAiActPolicy` from the package root, where they are undefined;
+  they come from `@mnemopay/sdk/governance`.
+- docs/AUDIT-BUNDLES.md's bundle verifier left `manifest.json` out of the digest, so it reported
+  "bundle digest mismatch" on every genuine bundle.
+- Removed the dead `mnemopay-landing.fly.dev` "hosted gateway" from QUICKSTART and RECALL.
+
+Changed:
+- Dependencies: `stripe` is now an optional peer (StripeRail / StripeMPPRail already lazy-load it with an
+  install hint); `better-sqlite3` moved to optionalDependencies, so it still installs by default but a
+  failed native build no longer fails the whole install; `@types/express` and the unused `dotenv` moved
+  to devDependencies. `express` stays a dependency (the `--http` path imports it without a guard).
+  Added `"engines": { "node": ">=22" }`.
+- Quickstart is now governance-first (policy, blocked action, approval, audit bundle, verify) and lives in
+  `examples/governance-quickstart.mjs`. `docs/QUICKSTART.md` embeds it verbatim and a test enforces that;
+  CI runs it from the repo and from a packed tarball (`npm run smoke:packed`).
+- Claims brought in line with mnemopay.com: bundles are "Article 12-shaped" supporting evidence, not
+  conformity; the high-risk obligations apply from 2 Dec 2027 (Annex III) / 2 Aug 2028 (Annex I). The
+  README no longer calls MerkleAudit "tamper-evident" without saying what it does not detect
+  (truncation, re-rooting), and "100% adversarial detection" now says it was one attack class
+  (duplicate-charge replays) in the 1.3.1 runs. The README and plugin docs describe the MCP server's
+  current behaviour: policy is advisory on `charge`/`settle`/`refund`, `policy_set` is agent-callable,
+  governance events are in memory only.
+- `buildArticle12Bundle()`'s `retention.legalBasis` now reads "Supporting evidence for EU AI Act
+  Article 12 record-keeping (retention under Arts. 19 and 26(6): at least six months). Not a conformity
+  assessment." (was "EU AI Act Article 12 — automatic logging requirement"). This changes `bundleSha256` for otherwise identical input.
+- New docs/RECORD-KEEPING-MAPPING.md: which bundle fields support which record-keeping obligation
+  (EU AI Act Arts. 12, 19, 26; FCA; Colorado SB26-189), with the gaps left to the operator.
+
+CI:
+- Runs on pushes to `master` (it only triggered on `main`, which is not the default branch).
+- Tests on Node 22 and 24 instead of 20.
+- New packed-tarball smoke step: `npm pack`, install into an empty directory, answer an MCP `initialize`
+  through both documented `npx` forms, run the governance quickstart.
+
 ## [1.19.1] - 2026-12-14
 
 Changed:

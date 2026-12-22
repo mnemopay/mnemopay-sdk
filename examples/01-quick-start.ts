@@ -6,7 +6,9 @@
 
 import { MnemoPay } from "../src/index.js";
 
-const agent = MnemoPay.quick("agent-001");
+// settle() is refused for 30 minutes after a charge by default (fraud hold);
+// 0 is for demos and tests only.
+const agent = MnemoPay.quick("agent-001", { fraud: { settlementHoldMinutes: 0 } });
 
 // Store memories (auto-scored by importance)
 await agent.remember("User's name is Marcus");

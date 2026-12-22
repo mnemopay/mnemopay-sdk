@@ -43,7 +43,7 @@ hardware will comfortably multiply these numbers.
 
 ## Results
 
-| Scale     | Total ops   | Wall time | Throughput   | p50     | p95     | p99      | Adversarial  | Ledger drift |
+| Scale     | Total ops   | Wall time | Throughput   | p50     | p95     | p99      | Replays blocked | Ledger drift |
 |-----------|-------------|-----------|--------------|---------|---------|----------|--------------|--------------|
 | 300 K     |   310,628   | ~90 s     | ~3,189 ops/s |  18 ms  |  38 ms  |  47 ms   | 1,776/1,776 (100%) | $0.00 |
 | 500 K     |   517,758   | 105.2 s   |  4,920 ops/s |  18 ms  |  39 ms  |  47 ms   | 3,043/3,043 (100%) | $0.00 |
@@ -58,10 +58,15 @@ hardware will comfortably multiply these numbers.
   transaction histories per call (`agent.history(50)` scales with the
   agent's transaction count). p99 latency rose from ~47 ms to ~140 ms —
   still 3.6× inside the 500 ms SLO.
-- **Adversarial detection: 100.0% across all three scales.** This validates
-  the Win #1/#2 fix applied in v1.3.1 (forwarding `reason` to
-  `FraudGuard.assessCharge` + upgrading 60-second-duplicate severity to
-  `critical` with composite score floor of 1.0).
+- **Duplicate-charge replays: 100.0% blocked across all three scales.** The
+  "adversarial" traffic in these runs is a single attack class: 2% of charges
+  repeat the same amount and reason within 60 seconds (`ADV_AMOUNT` /
+  `ADV_REASON` in `tests/stress/stress-*.test.ts`). The tests assert a
+  detection rate of at least 95%; 100% is what these runs measured. It is not
+  a measure of robustness against other attacks (prompt injection, novel
+  amounts or reasons, slow drip). This validates the Win #1/#2 fix applied in
+  v1.3.1 (forwarding `reason` to `FraudGuard.assessCharge` + upgrading
+  60-second-duplicate severity to `critical` with composite score floor of 1.0).
 - Error rates (0.31–0.33%) are race-condition noise inherent to concurrent
   mixed-op workloads — expected "already settled" / "nothing to refund"
   errors from the op queue, not scaling defects.
@@ -133,7 +138,7 @@ The stress numbers above are from `@mnemopay/sdk@1.3.1`. The 1.4 — 1.11 series
 | TypeScript test suite | 1.11.0 | `npm test` | 1019/1020 passing (1 unrelated stress-test perf flake) |
 | Python test suite (`mnemopay`) | 1.1.0 | `pytest tests/` | **435/435 passing** including new `PaystackRail` + `LightningRail` ports |
 
-The original 1.3.1 stress-test suite (300K / 500K / 1M ops, 100% adversarial detection, `$0` ledger drift, p99 `< 140ms`) is still the canonical correctness-under-load number for the SDK. The 1.11 additions are layered primitives — they don't change the core payment-rail correctness story; they extend the recall, governance, and audit surface.
+The original 1.3.1 stress-test suite (300K / 500K / 1M ops, 100% of injected duplicate-charge replays blocked, `$0` ledger drift, p99 `< 140ms`) is still the canonical correctness-under-load number for the SDK. The 1.11 additions are layered primitives — they don't change the core payment-rail correctness story; they extend the recall, governance, and audit surface.
 
 Last updated: 2026-05-22 — addendum for 1.11.0 / mnemopay-python 1.1.0.
 

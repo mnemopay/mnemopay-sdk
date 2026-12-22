@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * npx @mnemopay/sdk dashboard
+ * npx -y --package=@mnemopay/sdk mnemopay-dashboard
  *
  * Opens the MnemoPay dashboard in your default browser.
  * Manage agents, view transactions, update billing, and monitor fraud.
@@ -67,10 +67,10 @@ function main() {
   openBrowser(DASHBOARD_URL);
 
   console.log("  Commands:");
-  console.log("    npx @mnemopay/sdk dashboard          Open dashboard");
-  console.log("    npx @mnemopay/sdk dashboard subscribe Subscribe to Pro ($49/mo)");
-  console.log("    npx @mnemopay/sdk dashboard enterprise Subscribe to Enterprise ($299/mo)");
-  console.log("    npx @mnemopay/sdk dashboard pricing   View pricing\n");
+  console.log("    npx -y --package=@mnemopay/sdk mnemopay-dashboard             Open dashboard");
+  console.log("    npx -y --package=@mnemopay/sdk mnemopay-dashboard subscribe   Subscribe to Pro ($49/mo)");
+  console.log("    npx -y --package=@mnemopay/sdk mnemopay-dashboard enterprise  Subscribe to Enterprise ($299/mo)");
+  console.log("    npx -y --package=@mnemopay/sdk mnemopay-dashboard pricing     View pricing\n");
 
   console.log("  Current Plan: Starter (Free)");
   console.log("  Platform Fee: 1.9% per settled transaction");

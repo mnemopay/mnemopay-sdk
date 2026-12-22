@@ -2,9 +2,11 @@
 
 [![npm version](https://img.shields.io/npm/v/@mnemopay/sdk.svg)](https://www.npmjs.com/package/@mnemopay/sdk) [![PyPI version](https://img.shields.io/pypi/v/mnemopay.svg)](https://pypi.org/project/mnemopay/) [![smithery badge](https://smithery.ai/badge/@mnemopay/sdk)](https://smithery.ai/server/@mnemopay/sdk) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE) [![mcp.market](https://mcp.market/badge/mnemopay-sdk.svg)](https://mcp.market/server/mnemopay-sdk) [![mnemopay/mnemopay-sdk MCP server](https://glama.ai/mcp/servers/mnemopay/mnemopay-sdk/badges/score.svg)](https://glama.ai/mcp/servers/mnemopay/mnemopay-sdk)
 
-**The governance layer for AI agents that take consequential actions.** Charter-driven mission scope, policy enforcement with human-in-the-loop approvals, FiscalGate budget enforcement, EU AI Act Article 12 audit bundles, Agent Reputation Scoring (300-850), and a tamper-evident MerkleAudit chain — whether the action moves money or changes infrastructure.
+**The governance layer for AI agents that take consequential actions.** Charter-driven mission scope, policy verdicts with human-in-the-loop approvals, FiscalGate budget checks, Agent Reputation Scoring (300-850), and hash-chained audit logs that export as EU AI Act Article 12-shaped evidence bundles — whether the action moves money or changes infrastructure.
 
-MnemoPay sits **above** the rail (Stripe, Paystack, Lightning, Stripe MPP, x402, Google AP2) and **below** the agent runtime (LangChain, CrewAI, Claude Agent SDK, your own loop). The rail moves money. The runtime decides. MnemoPay declares the rules, enforces the budget, and produces the evidence.
+> **What the audit evidence is, and isn't.** Bundles are *supporting evidence* shaped for the EU AI Act's record-keeping articles, not conformity. The high-risk obligations (Art. 12 logging, Arts. 19 and 26(6) retention of at least six months) apply from **2 Dec 2027** (Annex III) and **2 Aug 2028** (Annex I) under the Digital Omnibus, and no harmonised logging standard exists yet. Verification checks that a bundle is internally consistent; on its own it does not prove who produced it or that nothing was cut from the end. See [docs/RECORD-KEEPING-MAPPING.md](./docs/RECORD-KEEPING-MAPPING.md).
+
+MnemoPay sits **above** the rail (Stripe, Paystack, Lightning, Stripe MPP, x402, Google AP2) and **below** the agent runtime (LangChain, CrewAI, Claude Agent SDK, your own loop). The rail moves money. The runtime decides. MnemoPay declares the rules, returns verdicts your code enforces, checks the budget, and produces the evidence.
 
 Payments are one kind of consequential action. The same charter, policy, approval and audit path governs operational tooling too — the primitives do not care whether the step settles a payment or drains a node.
 
@@ -12,37 +14,71 @@ Payments are one kind of consequential action. The same charter, policy, approva
 npm install @mnemopay/sdk
 ```
 
-> **New here?** Start at [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) — 60 seconds, three steps, working code.
+Node 22 or newer. A plain install is about 45 MB. Heavy or rail-specific packages are optional peers you add only if you use them: `@huggingface/transformers` (local BGE embeddings and reranker, about 470 MB with the ONNX runtime), `stripe` (`StripeRail`, `StripeMPPRail`), `pg` (Postgres recall). `better-sqlite3` (MCP approval queue, webhooks, `SQLiteStorage`) is an optional dependency that installs by default; if its native build fails, the install still succeeds and only those features report the missing module.
+
+> **New here?** Start at [`docs/QUICKSTART.md`](./docs/QUICKSTART.md): policy → blocked action → human approval → audit bundle → verify, offline, in one file that CI runs on every change.
 >
-> **Docs:** [Quickstart](./docs/QUICKSTART.md) · [Architecture](./docs/architecture.md) · [Permissions](./docs/permissions.md) · [Action ledger](./docs/action-ledger.md) · [Integrations (OpenAI/Anthropic/Gemini/Cohere/Mistral/LangGraph)](./docs/INTEGRATIONS.md) · [Recall](./docs/RECALL.md) · [FiscalGate](./docs/FISCALGATE.md) · [Audit bundles (EU AI Act Art. 12)](./docs/AUDIT-BUNDLES.md) · [Subpath import rule](./docs/SUBPATH-IMPORT-RULE.md) · [Claude Agent SDK guide](./docs/agent-sdk-guide.md) · [Bundlers: Vite](./docs/INTEGRATION-VITE.md) · [Webpack](./docs/INTEGRATION-WEBPACK.md) · [Bun](./docs/INTEGRATION-BUN.md)
+> **Docs:** [Quickstart](./docs/QUICKSTART.md) · [Architecture](./docs/architecture.md) · [Permissions](./docs/permissions.md) · [Action ledger](./docs/action-ledger.md) · [Integrations (OpenAI/Anthropic/Gemini/Cohere/Mistral/LangGraph)](./docs/INTEGRATIONS.md) · [Recall](./docs/RECALL.md) · [FiscalGate](./docs/FISCALGATE.md) · [Audit bundles (Art. 12-shaped evidence)](./docs/AUDIT-BUNDLES.md) · [Record-keeping mapping](./docs/RECORD-KEEPING-MAPPING.md) · [Subpath import rule](./docs/SUBPATH-IMPORT-RULE.md) · [Claude Agent SDK guide](./docs/agent-sdk-guide.md) · [Bundlers: Vite](./docs/INTEGRATION-VITE.md) · [Webpack](./docs/INTEGRATION-WEBPACK.md) · [Bun](./docs/INTEGRATION-BUN.md)
 >
 > **Community:** [LICENSE (Apache 2.0)](./LICENSE) · [CHANGELOG](./CHANGELOG.md) · [CONTRIBUTING](./CONTRIBUTING.md) · [CODE_OF_CONDUCT](./CODE_OF_CONDUCT.md) · [SECURITY](./SECURITY.md) · [Discussions](https://github.com/mnemopay/mnemopay-sdk/discussions) · [Good first issues](https://github.com/mnemopay/mnemopay-sdk/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
 >
-> **Receipts:** [Trust hub](https://mnemopay.com/trust) (entity, KYB, Apple Team ID, Article 12 audit chain — verify in <5 min) · [Benchmarks](./BENCHMARKS.md) (1M ops, 100% adversarial detection, $0 ledger drift) · [Python SDK on PyPI](https://pypi.org/project/mnemopay/) (Mock/Stripe/Paystack/Lightning rails, scoring and `AuditChain`; Charter, FiscalGate and Article 12 are TypeScript-only so far)
+> **Receipts:** [Trust hub](https://mnemopay.com/trust) (entity, KYB, Apple Team ID, Article 12 audit chain — verify in <5 min) · [Benchmarks](./BENCHMARKS.md) (1M ops, $0 ledger drift; every injected duplicate-charge replay blocked in the 1.3.1 runs — one attack class, and the test asserts ≥ 95%) · [Python SDK on PyPI](https://pypi.org/project/mnemopay/) (Mock/Stripe/Paystack/Lightning rails, scoring and `AuditChain`; Charter, FiscalGate and Article 12 are TypeScript-only so far)
+
+```js
+// Excerpt of examples/governance-quickstart.mjs, which CI runs end to end.
+import {
+  compilePolicy,
+  evaluateAction,
+  InMemoryApprovalStore,
+  routeVerdict,
+  AuditChain,
+  verifyBundle,
+} from "@mnemopay/sdk/governance";
+
+const policy = compilePolicy(policyDoc); // e.g. block wire transfers, approval above $50
+
+const chain = new AuditChain(); // pass { path: "./audit/agent.jsonl", strict: true } to persist
+const approvals = new InMemoryApprovalStore();
+
+// Your side-effect tools call this before acting:
+function gate(action, run) {
+  const verdict = evaluateAction(policy, action);
+  const routed = routeVerdict(approvals, action, verdict);
+  // ...append the verdict to `chain`, run only if routed.allowed
+}
+
+const wire = gate({ kind: "payment", target: "wire_transfer", estimated_usd: 1_000_000 }, () => pay(1_000_000, "unknown"));
+// -> blocked (no-wire-transfers); a $120 invoice -> pending until a human calls:
+const decision = approvals.decide(parked.approval_id, "approve", "ops@example.com", "invoice INV-42 checked");
+
+const bundle = chain.toBundle({ agent: "quickstart-agent", operator: "example-co" });
+console.log("verify(bundle) ->", JSON.stringify(verifyBundle(bundle)));
+// -> {"ok":true}; edit any event and it returns {"ok":false,"reason":"root_mismatch"}
+```
+
+The full, runnable version is [`examples/governance-quickstart.mjs`](./examples/governance-quickstart.mjs) (`node examples/governance-quickstart.mjs` after `npm run build`). MnemoPay does not intercept your tools on its own: the gate is your code calling `evaluateAction()`, or the [Vercel AI SDK middleware](#governance-middleware-for-the-vercel-ai-sdk), which wraps tools for you.
+
+Payments, memory and reputation use the root export:
 
 ```ts
-import MnemoPay, {
-  Charter, FiscalGate, MerkleAudit,        // governance primitives
-  AgentReputationScoring, BehavioralEngine, // trust + reputation
-  StripeRail, X402Rail, GoogleAP2Rail,      // rails
-} from "@mnemopay/sdk";
+import { MnemoPay, AgentReputationScoring } from "@mnemopay/sdk";
 
-const agent = MnemoPay.quick("my-agent");
+// Settlement is held for 30 minutes by default (fraud control). Set the hold to 0
+// only for local demos and tests.
+const agent = MnemoPay.quick("my-agent", { fraud: { settlementHoldMinutes: 0 } });
 
 await agent.remember("User prefers monthly billing");
-const tx = await agent.charge(25, "Monthly API access");   // FiscalGate hold
-await agent.settle(tx.id);                                  // FiscalGate capture
+const tx = await agent.charge(25, "Monthly API access");   // hold (status "pending")
+await agent.settle(tx.id);                                  // capture
 
 // Agent Reputation Score — portable, 300-850 range. NOT FICO-brand, NOT a consumer
 // credit report, NOT governed by FCRA. Scores agents (software), not humans.
 const scorer = new AgentReputationScoring();
-const result = scorer.compute({ transactions: [tx], createdAt: new Date(), /* ... */ });
-// → { score: 672, rating: "good", feeRate: 0.015, trustLevel: "standard" }
 ```
 
-> **Native Node ESM (`.mjs` or `"type": "module"`):** the package is CommonJS, so a default import yields the whole module object. Use the named export instead: `import { MnemoPay, Charter } from "@mnemopay/sdk"`, then `MnemoPay.quick(...)`. The default-import form above works in TypeScript and bundlers.
+> **Native Node ESM (`.mjs` or `"type": "module"`):** the package is CommonJS, so use named imports as above (`import { MnemoPay } from "@mnemopay/sdk"`). A default import (`import MnemoPay from ...`) works in TypeScript and bundlers but yields the whole module object in native ESM.
 
-14 modules. Hash-chained ledger. Charter / FiscalGate / Article 12 audit bundles. 6 payment rails. 200K-operation stress tested. Apache 2.0.
+14 modules. Hash-chained ledger. Charter / FiscalGate / Article 12-shaped audit bundles. 6 payment rails. 200K-operation stress tested. Apache 2.0.
 
 > **What MnemoPay is NOT:** not a bank, not a money transmitter, not a Stripe replacement, not an agent framework, not a compliance platform. It's the rules-and-evidence layer between the rail and the runtime.
 
@@ -186,14 +222,14 @@ If you're shipping an MCP server and want to charge per-call — even sub-cent a
 - **Free indefinitely** for the first 10 MCP servers that adopt it, subject to 90 days' written notice of any future change ([email](mailto:omiagbogold@icloud.com) with your repo)
 
 ```ts
-import MnemoPay from "@mnemopay/sdk";
+import { MnemoPay } from "@mnemopay/sdk";
 const agent = MnemoPay.quick("my-mcp-server");
 
 // Inside your tool handler:
-const tx = await agent.charge(0.002, "embed_document");  // 0.2¢
-if (tx.status === "blocked") return { error: "Payment declined" };
+const tx = await agent.charge(0.002, "embed_document");  // 0.2¢ hold; throws if refused
+// ... run the tool, keep tx.id
+// Later, after the settlement hold (30 minutes by default, `fraud.settlementHoldMinutes`):
 await agent.settle(tx.id);
-// ... run the tool
 ```
 
 Zero-config starter → production Lightning rail → Agent Reputation Scoring gating. Same API.
@@ -613,7 +649,8 @@ const tx = await agent.charge(25, "Monthly API access", undefined, {
   offSession: true,
 });
 
-// 4. Settle (captures the hold) or refund (releases it)
+// 4. Settle (captures the hold) or refund (releases it). settle() refuses until the
+//    settlement hold has passed (30 minutes by default, `fraud.settlementHoldMinutes`).
 await agent.settle(tx.id);
 ```
 
@@ -631,14 +668,26 @@ const tx = await agent.charge(5000, "NGN invoice", undefined, {
 ## MCP Server
 
 ```bash
-npx @mnemopay/sdk init
-# or
-claude mcp add mnemopay -s user -- npx -y @mnemopay/sdk
+# Claude Code
+claude mcp add mnemopay -s user -- npx -y --package=@mnemopay/sdk mnemopay-mcp
+
+# Any MCP client (stdio): command "npx", args ["-y", "--package=@mnemopay/sdk", "mnemopay-mcp"]
 ```
 
+The shorter `npx -y @mnemopay/sdk` works from the release after 1.19.1 (it adds an `sdk` bin alias); on 1.19.1 and earlier it fails with "could not determine executable to run". Do not export `PORT` in the server's environment: it switches the server to HTTP mode.
+
 **Default tool group: `essentials` (25 of 95 tools).** Governance comes first:
-check every consequential action against a policy, record what the agent did,
-and export tamper-evident evidence. All of it runs locally with no API keys.
+check consequential actions against a policy, record what the agent did,
+and export a hash-chained evidence bundle. All of it runs locally with no API keys.
+
+> **Current behaviour (1.19.x), read before relying on it:** over MCP the policy is
+> advisory. `charge`, `settle` and `refund` do not consult it; the model has to call
+> `policy_evaluate` and respect the verdict. `policy_set` is callable by the agent
+> itself, and governance events (`audit_bundle_export`) are kept in memory only, so they
+> are lost when the server restarts. Wallet and memory state do persist. Enforcement on
+> side-effect tools, a persisted chain, and an approver-gated `policy_set` are in review
+> in [#53](https://github.com/mnemopay/mnemopay-sdk/pull/53). For enforcement today, gate
+> calls in your own code (see the quickstart) or use the Vercel AI SDK middleware.
 
 - `governance`: `policy_set`, `policy_lint`, `policy_evaluate`, `risk_classify`,
   `charter_validate`, `action_begin`, `action_update`, `action_end`, `action_list`,
@@ -650,9 +699,9 @@ and export tamper-evident evidence. All of it runs locally with no API keys.
 Need more? Opt in explicitly:
 
 ```bash
-npx @mnemopay/sdk --tools=all       # all 95 tools
-npx @mnemopay/sdk --tools=agent     # essentials + commerce + hitl + payments + webhooks
-npx @mnemopay/sdk --tools=reputation  # Agent Reputation Scoring only
+npx -y --package=@mnemopay/sdk mnemopay-mcp --tools=all         # all 95 tools
+npx -y --package=@mnemopay/sdk mnemopay-mcp --tools=agent       # essentials + commerce + hitl + payments + webhooks
+npx -y --package=@mnemopay/sdk mnemopay-mcp --tools=reputation  # Agent Reputation Scoring only
 ```
 
 Groups: `memory`, `wallet`, `tx`, `commerce`, `hitl`, `payments`, `webhooks`,
@@ -702,7 +751,7 @@ AI SDK v5 (`wrapLanguageModel`) and v4; no dependency on `ai` itself.
 ```ts
 import { wrapLanguageModel, generateText, tool } from "ai";
 import { openai } from "@ai-sdk/openai";
-import { AuditChain, InMemoryApprovalStore, defaultEuAiActPolicy } from "@mnemopay/sdk";
+import { AuditChain, InMemoryApprovalStore, defaultEuAiActPolicy } from "@mnemopay/sdk/governance";
 import { governanceMiddleware, governTools } from "@mnemopay/sdk/middleware/vercel-ai";
 
 const gov = {
@@ -720,7 +769,7 @@ await generateText({ model, tools, prompt: "Pay the invoice" });
 `governanceMiddleware` gates the `llm_call`, then removes any tool call the policy blocks (or parks
 for approval) from the model's output and tells the model why in a text part, so the agent loop can
 recover instead of crashing. `governTools` enforces the same policy when a tool would actually
-execute. Every verdict is an `AuditChain` event carrying the rule id, so the Article 12 bundle shows
+execute. Every verdict is an `AuditChain` event carrying the rule id, so the exported bundle shows
 not just what the agent did but which rule decided it. Prompts and tool inputs are hashed, not
 stored, unless you pass `redact: false`.
 
@@ -778,7 +827,7 @@ MnemoPay follows semver. Stability tiers tell you how much a module's public API
 | Payment rails (Stripe/Paystack/Lightning) | `@mnemopay/sdk/rails` | **Stable** | one `PaymentRail` interface |
 | Governance — policy | `@mnemopay/sdk/governance/policy` | **Stable** | sub-second `evaluateAction` |
 | Governance — audit chain | `@mnemopay/sdk/governance/audit-chain` | **Stable** | Merkle event stream, Article 12 export |
-| Governance — charter / Article 12 | `@mnemopay/sdk/governance` | **Stable** | mission scope + EU AI Act bundles |
+| Governance — charter / Article 12 | `@mnemopay/sdk/governance` | **Stable** | mission scope + Article 12-shaped evidence bundles |
 | Governance — approval routing | `@mnemopay/sdk/governance/approval` | **Beta** | HITL queue + `routeVerdict` |
 | Governance — risk taxonomy | `@mnemopay/sdk/governance/risk` | **Beta** | Low→Critical ladder + preset policy |
 | Governance — action ledger | `@mnemopay/sdk/governance/action-ledger` | **Beta** | typed "what did the agent do" record |
@@ -794,7 +843,8 @@ MnemoPay follows semver. Stability tiers tell you how much a module's public API
 ## Testing
 
 ```bash
-npm test    # full test suite across 12 files
+npm test               # full suite; includes multi-minute stress tests under tests/stress/
+npm run smoke:packed   # npm pack -> install in an empty dir -> documented npx commands + governance quickstart
 ```
 
 - `core.test.ts` — memory, payments, lifecycle, reputation scoring, behavioral, Merkle, EWMA, canaries, streaks, badges

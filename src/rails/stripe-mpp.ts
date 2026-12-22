@@ -86,7 +86,7 @@ export class StripeMPPRail implements PaymentRail {
       });
     } catch {
       throw new Error(
-        "Stripe package not installed. Run: npm install stripe (>=14.0.0)"
+        "Stripe package not installed. Run: npm install stripe (>=18.0.0)"
       );
     }
   }

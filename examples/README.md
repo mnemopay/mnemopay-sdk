@@ -4,6 +4,7 @@ Runnable snippets for `@mnemopay/sdk`. All examples use `npx tsx` from the repo 
 
 | # | File | What it shows |
 |---|------|----------------|
+| **00** | **[governance-quickstart.mjs](./governance-quickstart.mjs)** | **Policy -> blocked action -> approval -> audit bundle -> verify. Run with `node` after `npm run build`; CI runs it.** |
 | 01 | [01-quick-start.ts](./01-quick-start.ts) | Memory + charge + settle in 5 lines |
 | 02 | [02-openai-middleware.ts](./02-openai-middleware.ts) | OpenAI client with auto-recall |
 | 03 | [03-anthropic-middleware.ts](./03-anthropic-middleware.ts) | Anthropic client with auto-recall |

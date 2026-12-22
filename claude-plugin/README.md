@@ -1,6 +1,8 @@
 # MnemoPay Claude Code Plugin
 
-Governance and audit for agents that take consequential actions. Gives Claude Code a policy-checked, approval-gated, fully audited action path: charge and settle through real rails, cap spend, track an agent's credit score, and persist memories with cryptographic integrity. Every decision lands in a tamper-evident audit chain you can export as an EU AI Act Article 12 bundle.
+Governance and audit tools for agents that take consequential actions: policy verdicts, spend tracking, an opt-in human approval queue for charges (the `hitl` tool group, e.g. `MNEMOPAY_TOOLS=essentials,hitl`), an agent reputation score, and memories with integrity checks. Governance events go into a hash-chained audit log you can export and verify as an EU AI Act Article 12-shaped evidence bundle (supporting evidence, not conformity).
+
+> **Current behaviour (1.19.x):** the MCP `charge`/`settle`/`refund` tools do not consult the active policy (`policy_evaluate` is advisory), the agent can call `policy_set`, and governance events live in memory only, so they are lost when the server restarts. Enforcement and persistence are in review ([#53](https://github.com/mnemopay/mnemopay-sdk/pull/53)).
 
 ## Skills
 
@@ -17,7 +19,7 @@ Governance and audit for agents that take consequential actions. Gives Claude Co
 
 ## Setup
 
-The plugin bundles the MnemoPay MCP server. No additional configuration needed — install the plugin and the server runs automatically via `npx @mnemopay/sdk`.
+The plugin bundles the MnemoPay MCP server. No additional configuration needed — install the plugin and the server runs automatically via `npx -y --package=@mnemopay/sdk mnemopay-mcp`.
 
 ### Optional environment variables
 

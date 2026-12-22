@@ -16,7 +16,7 @@ startCommand:
         description: Agent identifier. Each agent gets its own memory store, wallet, identity, and credit score.
       persistDir:
         type: string
-        description: Directory for file-based persistence (SQLite). Defaults to ~/.mnemopay if not set.
+        description: Directory for persistence (wallet and memory as JSON; approvals and webhooks in SQLite). Defaults to ~/.mnemopay if not set.
       openaiApiKey:
         type: string
         description: OpenAI API key for semantic recall via embeddings (optional, enables vector search).
@@ -46,7 +46,7 @@ startCommand:
     |-
     (config) => ({
       command: 'npx',
-      args: ['-y', '@mnemopay/sdk@latest'],
+      args: ['-y', '--package=@mnemopay/sdk@latest', 'mnemopay-mcp'],
       env: {
         MNEMOPAY_AGENT_ID: config.agentId || 'mcp-agent',
         ...(config.persistDir ? { MNEMOPAY_PERSIST_DIR: config.persistDir } : {}),
