@@ -1,7 +1,7 @@
 {
   "name": "@mnemopay/sdk",
   "mcpName": "com.mnemopay/sdk",
-  "version": "1.19.1",
+  "version": "2.0.0",
   "description": "Governance and audit infrastructure for AI agents: charter-scoped missions, policy verdicts, human-in-the-loop approvals, hash-chained audit logs, and EU AI Act Article 12-shaped evidence bundles - for money-moving and operational actions alike.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
