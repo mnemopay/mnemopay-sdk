@@ -18,6 +18,7 @@
 import {
   compilePolicy,
   evaluateAction,
+  InMemoryRateCounter,
   type CompiledPolicy,
   type Policy,
   type PolicyAction,
@@ -103,6 +104,12 @@ export interface RunSkillOptions {
   ledger?: ActionLedger;
   /** Extra policy rules layered on top of the skill's permission-derived policy. */
   extraPolicy?: Policy;
+  /**
+   * Counter for `rate_limit` rules. Defaults to a fresh in-memory counter per
+   * run; pass a shared one to carry limits across runs. (evaluateAction fails
+   * closed on a rate_limit rule with no counter.)
+   */
+  rateCounter?: InMemoryRateCounter;
 }
 
 export interface SkillRunResult<O> {
@@ -165,6 +172,7 @@ export async function runSkill<I, O>(
   });
 
   let pendingApprovalId: string | undefined;
+  const rateCounter = opts.rateCounter ?? new InMemoryRateCounter();
 
   const allowedSet = skill.permissions.allowed_tools
     ? new Set(skill.permissions.allowed_tools)
@@ -192,7 +200,7 @@ export async function runSkill<I, O>(
       else if (req.kind === "file_write") patch.files_accessed = [req.target];
       ledger.update(action.id, patch);
 
-      const verdict = evaluateAction(compiled, { ...req, at: new Date() });
+      const verdict = evaluateAction(compiled, { ...req, at: new Date() }, { rate_counter: rateCounter });
       const routed = routeVerdict(approvals, { ...req }, verdict);
       if (routed.allowed) {
         ledger.markExecuting(action.id);

@@ -144,4 +144,20 @@ describe("PersistentApprovalQueue", () => {
     expect(got.payOptions).toBeUndefined();
     q2.close();
   });
+
+  it("two processes on one queue: a request is released exactly once, and new requests become visible", () => {
+    const agentSide = makeQueue(dir);
+    const approverSide = makeQueue(dir); // opened BEFORE the request exists
+    agentSide.addCharge({ id: "cr_x", amount: 200, reason: "needs a human", createdAt: Date.now(), tool: "charge" });
+    expect(approverSide.charges.has("cr_x")).toBe(false);
+    approverSide.refreshCharges();
+    expect(approverSide.charges.get("cr_x")?.tool).toBe("charge");
+
+    // Both sides hold the entry; only the first removal wins.
+    expect(approverSide.removeCharge("cr_x")?.amount).toBe(200);
+    expect(agentSide.charges.has("cr_x")).toBe(true); // stale mirror...
+    expect(agentSide.removeCharge("cr_x")).toBeUndefined(); // ...but it cannot release it again
+    agentSide.close();
+    approverSide.close();
+  });
 });

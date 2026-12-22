@@ -677,27 +677,36 @@ claude mcp add mnemopay -s user -- npx -y --package=@mnemopay/sdk mnemopay-mcp
 # Any MCP client (stdio): command "npx", args ["-y", "--package=@mnemopay/sdk", "mnemopay-mcp"]
 ```
 
-The shorter `npx -y @mnemopay/sdk` works from 2.0.0 (it adds an `sdk` bin alias); on 1.19.x and earlier it fails with "could not determine executable to run". In 1.19.x a `PORT` variable in the server's environment switches it to HTTP mode; from 2.0.0 HTTP mode needs `--http` (or `MNEMOPAY_TRANSPORT=http`).
+The shorter `npx -y @mnemopay/sdk` works from 2.0.0 (it adds an `sdk` bin alias); on 1.19.x and earlier it fails with "could not determine executable to run". HTTP mode needs `--http` (or `MNEMOPAY_TRANSPORT=http`); in 1.19.x a bare `PORT` variable also switched it.
 
 **Default tool group: `essentials` (25 of 95 tools).** Governance comes first:
 check consequential actions against a policy, record what the agent did,
 and export a hash-chained evidence bundle. All of it runs locally with no API keys.
 
-> **Policy enforcement over MCP depends on the version.**
+> **Policy enforcement over MCP (2.0.0).** Money-moving tools (`charge`, `settle`, `refund`,
+> `charge_request`, `payout_create`, `shop_buy`, `shop_confirm_delivery`, `shop_checkout`) are
+> checked against the tenant's active policy before they run and fail closed: a blocked call is
+> refused, a call that needs approval is not executed but queued (it returns
+> `pending_approval`) and runs only after `charge_approve`. `policy_set`, `charge_approve` and
+> `charge_reject` need the approver token (`MNEMOPAY_APPROVER_TOKEN`); without one configured
+> they are disabled (unless you set `MNEMOPAY_ALLOW_SELF_APPROVAL=1`, which defeats the point).
+> The governance chain and active policy are persisted per tenant under
+> `<persist dir>/governance/` and verified when reloaded. `audit_bundle_export` returns v2
+> bundles signed with a per-tenant Ed25519 key (`signing-key.json` in that directory), and
+> `audit_bundle_verify` pins that key's DID by default. The key sits on the same disk as the
+> chain, so the signature shows the bundle came from that store unchanged, not that whoever
+> controls that directory couldn't rewrite and re-sign it; anchor the root elsewhere if that
+> matters. `shop_buy` no longer runs the browser checkout by itself.
 >
-> - **In 1.19.x the policy is advisory.** `charge`, `settle` and `refund` do not consult it;
->   the model has to call `policy_evaluate` and respect the verdict. The agent itself can call
->   `policy_set`, and governance events (`audit_bundle_export`) are kept in memory only, so
->   they are lost when the server restarts. Wallet and memory state do persist.
-> - **From 2.0.0 it is enforced.** `charge`, `settle`, `refund`, `charge_request`,
->   `payout_create` and the `shop_*` purchase tools are checked against the active policy
->   before they run: a blocked call is refused, a call that needs approval is queued and
->   returns `pending_approval`. `policy_set` needs the approver token
->   (`MNEMOPAY_APPROVER_TOKEN`) for every change and is **disabled** when no approver token is
->   configured (unless `MNEMOPAY_ALLOW_SELF_APPROVAL=1`). The governance chain and active
->   policy are persisted under `<persist dir>/governance/` and verified on load. That
->   persisted chain is not signed, so someone who can write those files can rewrite them
->   consistently.
+> **What changed from 1.19.x:** there the policy was advisory (`charge`/`settle`/`refund` never
+> consulted it), the agent could replace its own policy with `policy_set`, governance events lived
+> in memory and vanished on restart, exported bundles were unsigned v1, and a bare `PORT`
+> variable switched the server to HTTP. Set `MNEMOPAY_APPROVER_TOKEN` (and keep it away from the
+> agent) before upgrading if you rely on approvals or `policy_set`.
+>
+> **Stripe rail over npx:** `stripe` is an optional peer since 2.0.0, so with
+> `MNEMOPAY_PAYMENT_RAIL=stripe` launch with
+> `npx -y --package=@mnemopay/sdk --package=stripe mnemopay-mcp`.
 
 - `governance`: `policy_set`, `policy_lint`, `policy_evaluate`, `risk_classify`,
   `charter_validate`, `action_begin`, `action_update`, `action_end`, `action_list`,

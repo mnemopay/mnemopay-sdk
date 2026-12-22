@@ -2,7 +2,9 @@
 
 Governance and audit tools for agents that take consequential actions: policy verdicts, spend tracking, an opt-in human approval queue for charges (the `hitl` tool group, e.g. `MNEMOPAY_TOOLS=essentials,hitl`), an agent reputation score, and memories with integrity checks. Governance events go into a hash-chained audit log you can export and verify as an EU AI Act Article 12-shaped evidence bundle (supporting evidence, not conformity).
 
-> **Enforcement depends on the server version.** In 1.19.x the MCP `charge`/`settle`/`refund` tools do not consult the active policy (`policy_evaluate` is advisory), the agent can call `policy_set`, and governance events live in memory only, so they are lost when the server restarts. From 2.0.0, money-moving tools are checked against the policy before they run (blocked, or queued for approval), `policy_set` needs `MNEMOPAY_APPROVER_TOKEN` and is disabled without it, and the governance chain is persisted and verified on load.
+> **Enforcement (2.0.0).** Money-moving tools (`charge`, `settle`, `refund`, `charge_request`, `payout_create`, `shop_*` purchases) are checked against the active policy before they run and fail closed: blocked calls are refused, calls that need approval are queued as `pending_approval`. `policy_set`, `charge_approve` and `charge_reject` need `MNEMOPAY_APPROVER_TOKEN` and are disabled without it. The governance chain and policy are persisted per tenant and verified on load, and `audit_bundle_export` returns bundles signed with a per-tenant key.
+>
+> **Changed from 1.19.x:** the policy used to be advisory, the agent could call `policy_set` itself, governance events were lost on restart, and exports were unsigned.
 
 ## Skills
 
@@ -29,6 +31,12 @@ For real payment rails (defaults to mock/sandbox):
 - `PAYSTACK_SECRET_KEY` — Paystack payments (NGN)
 - `MNEMOPAY_PAYMENT_RAIL` — `stripe`, `paystack`, or `mock`
 - `MNEMOPAY_COMMERCE_PROVIDER` — `firecrawl`, `shopify`, or `mock`
+
+With `MNEMOPAY_PAYMENT_RAIL=stripe`, add `"--package=stripe"` before `"mnemopay-mcp"` in `.mcp.json`: since 2.0.0 `stripe` is an optional peer and is not installed with the SDK.
+
+For approvals and policy changes (2.0.0):
+
+- `MNEMOPAY_APPROVER_TOKEN` — the human approver's secret for `policy_set`, `charge_approve`, `charge_reject`. Keep it out of the agent's context: whoever can pass it can approve.
 
 ## Examples
 

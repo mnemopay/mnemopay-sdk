@@ -171,6 +171,7 @@ export function evaluateAction(
   const nowMs = nowDate.getTime();
   const matched: string[] = [];
   let approvalRule: { id: string; reason: string } | null = null;
+  let rateKeys: string[] | null = null;
 
   // Fail CLOSED on a malformed amount. `NaN > cap` and `-1e9 > cap` are both
   // false, so without this guard a NaN/negative estimate sails past every
@@ -202,7 +203,12 @@ export function evaluateAction(
     if (rule.raw.approval_threshold_usd != null && (action.estimated_usd ?? 0) > rule.raw.approval_threshold_usd) {
       approvalRule = { id: rule.raw.id, reason: "approval_threshold_usd" };
     }
-    if (rule.raw.rate_limit && opts.rate_counter) {
+    if (rule.raw.rate_limit) {
+      // Fail CLOSED: a rate limit that cannot be counted is not enforced, so
+      // the rule blocks rather than being silently skipped.
+      if (!opts.rate_counter) {
+        return blockVerdict(rule.raw.id, "rate_limit_unenforceable", start);
+      }
       const key = `${rule.raw.id}:${action.kind}:${action.target}`;
       const count = opts.rate_counter.countWithin(
         key,
@@ -212,8 +218,15 @@ export function evaluateAction(
       if (count >= rule.raw.rate_limit.max) {
         return blockVerdict(rule.raw.id, "rate_limit", start);
       }
-      opts.rate_counter.observe(key, nowMs);
+      // Counted only once the whole evaluation lets the action through: an
+      // attempt a later rule blocks must not use up the caller's budget.
+      (rateKeys ??= []).push(key);
     }
+  }
+
+  // Reached only when no rule blocked: allowed or needs_approval both count.
+  if (rateKeys && opts.rate_counter) {
+    for (const key of rateKeys) opts.rate_counter.observe(key, nowMs);
   }
 
   if (approvalRule) {

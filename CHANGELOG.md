@@ -6,6 +6,8 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 
 ## [Unreleased]
 
+### SDK governance: FiscalGate and audit bundles (PR #54)
+
 Security:
 - FiscalGate no longer fails open on bad numbers. `validateCharter` rejects a `budget.maxUsd` that is NaN,
   negative or ±Infinity (and `approvalThresholdUsd` / `perToolMaxUsd` when present). `runMission` refuses an
@@ -84,7 +86,90 @@ Compatibility:
   `emit()`) now gets a `TypeError` in strict mode. Emitted payloads are JSON copies: `Date` becomes an ISO
   string and `undefined` fields are dropped in the stored event (they were already dropped from the hash).
 
-Install and packaging (this release is 2.0.0):
+### MCP server governance (PR #53)
+
+MCP server governance is now enforced and durable (review 2026-12-22, findings G1/G2/G3/G7/P6/P7).
+
+Breaking:
+- MCP `charge`, `settle`, `refund`, `shop_buy`, `shop_confirm_delivery`, `shop_checkout`, `payout_create` and
+  `charge_request` are enforced against the tenant's active policy before anything executes. A blocked call
+  is refused (error); a call that needs approval is NOT executed but queued in the existing charge_request
+  queue and returns `{ status: "pending_approval", requestId }` (previously a $200 charge ran under the
+  default "$50 needs approval" policy). With the default policy, charges above $50 are therefore queued and
+  charges above $5,000 are refused. `charge_approve` releases any queued call after re-checking the policy.
+- `shop_checkout` (total unknown up front) always needs approval. `payout_create` needs approval unless
+  `MNEMOPAY_PAYOUT_FX_USD` (USD per unit of the rail currency) is set, because policy amounts are USD.
+- MCP `policy_set` requires the approver credential (`MNEMOPAY_APPROVER_TOKEN` via `_approverToken` /
+  `X-MnemoPay-Approver-Token`, or `MNEMOPAY_ALLOW_SELF_APPROVAL=1`) for every change, loosening or
+  tightening; with neither configured it is disabled. The governed agent can no longer replace its own policy.
+- A bare `PORT` environment variable no longer switches the MCP server from stdio to HTTP. Pass `--http`
+  or set `MNEMOPAY_TRANSPORT=http` (the Dockerfile already passes `--http`).
+- `evaluateAction()`: a rule with `rate_limit` evaluated without a `rate_counter` now blocks
+  (`reason: "rate_limit_unenforceable"`) instead of being silently skipped. Callers of the EU AI Act preset
+  (which rate-limits `llm_call`) must pass a counter, as the Vercel AI middleware and the MCP server do;
+  `runSkill` now supplies one (new `rateCounter` option, default a fresh in-memory counter per run).
+- MCP `charge` rejects a missing, non-number, NaN, Infinity or non-positive `amount` up front with
+  "Amount must be a positive finite number", before the policy check (previously the SDK's own charge
+  validation rejected it after a `charge.failed` webhook with the SDK's error).
+- `shop_buy` no longer runs the browser checkout (which charges the configured card) by itself after
+  escrowing. With a real provider it returns `checkout: { required: true, tool: "shop_checkout", productUrl }`;
+  the checkout is a separate `shop_checkout` call, which always needs approval.
+- HTTP REST `/api/commerce/*`: `/mandate` needs the approver token (`X-MnemoPay-Approver-Token`);
+  `/purchase` takes only `productId` (or `product.productId`), uses the provider's price and runs the
+  governed `shop_buy` (so it may return `pending_approval`); `/purchase` and `/confirm` now respond
+  `{ ok, result }` (the tool result) instead of `{ ok, order }`. The routes share the MCP tools' per-tenant
+  commerce engine.
+
+Added:
+- MCP server: per-tenant governance store under `<persist dir>/governance/<tenant-slug>-<hash>/` (the hash of the
+  exact id keeps ids that differ only by case, or that Windows would rename, apart; override with
+  `MNEMOPAY_GOVERNANCE_DIR`; opt out with `MNEMOPAY_GOVERNANCE_PERSIST=0`). The audit chain is appended to
+  `events.jsonl` with a running hash in `chain.log`; the active policy is the last `policy.set` on the chain
+  (which now carries the full policy and who authorised it). Both survive restarts. Every enforcement
+  decision is recorded as `policy.enforced` (allowed / denied / queued / approved) and every side effect as
+  `tool.executed` / `tool.failed`.
+- The chain is verified when loaded: an edited, reordered or replaced event inside the acknowledged chain
+  refuses to load (the server refuses to start for its boot tenant; other tenants' governance tools fail closed). A tail lost to a crash
+  or power cut, or edits confined to the tail (lines appended without acknowledgement, or acknowledged
+  lines deleted from the end), cannot be told apart from a crash: they are recovered and recorded on the
+  chain as `audit.recovered`, and the policy is then NOT taken from the chain -- side-effect tools refuse
+  until an approver calls `policy_set` again (so neither a forged appended `policy.set` nor an older,
+  looser policy exposed by deleting a newer one takes effect). Several processes (e.g. the
+  agent's server and an approver's `--tools=hitl` server, or two MCP clients on one persist dir) can share a
+  store: appends take a short lock and each process syncs and verifies the others' events, including policy
+  changes. Stored events are restored through the public, verifying `AuditChain.replay()`.
+- MCP `audit_bundle_export` returns v2 bundles signed with a per-tenant Ed25519 `did:mp` key minted on first
+  use and kept in the tenant governance directory (`signing-key.json`, never exported or logged; the DID is
+  logged at startup). `audit_bundle_verify` pins that DID by default (optional `trustedSigners` overrides),
+  so a bundle edited, truncated or appended to after export -- then re-rooted, stripped of its signature or
+  re-signed with another key -- fails. Limitation: the key lives next to the chain, so someone who can write
+  the governance directory can rewrite and re-sign consistently; completeness needs an external anchor. With
+  `MNEMOPAY_GOVERNANCE_PERSIST=0` exports stay unsigned.
+- MCP tools: every tool has a `title` and `readOnlyHint` / `destructiveHint` / `idempotentHint` /
+  `openWorldHint` annotations; every parameter has a description; `policy_evaluate`, `risk_classify`,
+  `policy_lint`, `audit_bundle_export` and `audit_bundle_verify` declare an `outputSchema` and return
+  `structuredContent`.
+
+Fixed:
+- An approval covers the amount that was approved: if a parked call's amount grew before release (e.g. a
+  product's price rose), `charge_approve` refuses it and leaves it pending.
+- `charge_approve` / `charge_reject` treat requests older than 10 minutes as expired (approve refuses and
+  drops them) instead of relying on the once-a-minute sweep.
+- `shop_pending_approvals` shows what a parked call will do (`details`): payout account name/number, bank
+  code, native amount and currency; product id, title, url and price; checkout url.
+- Rate limits count real attempts only: `policy_evaluate` dry runs no longer use them up, and an approver
+  releasing a queued call is not rate-limited again (the agent's attempt was checked when it was made).
+- Governance store locks: an empty/unreadable lock older than 5 s (writer died mid-create) is stale, and a
+  failed lock write no longer leaves an empty lock behind.
+- Fail closed: if governance is unavailable, the stored policy cannot be restored, policy evaluation throws,
+  or the decision cannot be written to the audit chain, the side effect does not run.
+- `evaluateAction()` no longer counts an attempt toward a rate limit when a later rule blocks it.
+- Approval queue: removal is decided by the SQLite row, so a request can be released only once even when two
+  processes hold it; approval tools re-read the queue so requests queued by another process are visible.
+- `audit_bundle_export` / `audit_bundle_verify` descriptions now state what a signed, pinned v2 bundle does and
+  does not prove (they used to promise detection of any altered, removed or reordered event).
+
+### Install, docs and claims (PR #55; this release is 2.0.0)
 
 BREAKING:
 - `"engines": { "node": ">=22" }`. Node 20 is no longer tested (CI runs Node 22 and 24); npm warns on older
@@ -92,7 +177,9 @@ BREAKING:
 - `stripe` is no longer a runtime dependency. It is an optional peer dependency (`>=10.0.0`, the oldest major
   checked: `StripeRail` and `StripeMPPRail` reach Stripe's API on stripe 10, 12, 14, 17 and 18). If you use
   either Stripe rail, add `stripe` to your own dependencies; without it the rails throw "Stripe package not
-  installed. Run: npm install stripe". The repo's Dockerfile installs it for the hosted server.
+  installed. Run: npm install stripe". The repo's Dockerfile installs it for the hosted server. The MCP
+  server with `MNEMOPAY_PAYMENT_RAIL=stripe` refuses to start with that message unless stripe is present:
+  launch it with `npx -y --package=@mnemopay/sdk --package=stripe mnemopay-mcp`.
 - `@huggingface/transformers` is no longer installed by default (it was an optionalDependency): optional peer
   `>=3.0.0`. `embeddingProvider: "bge"` and `CrossEncoderReranker` need `npm install @huggingface/transformers`.
 - New generic bin name `sdk` (alias of `mnemopay-mcp`), so `npx @mnemopay/sdk` can pick an executable. A

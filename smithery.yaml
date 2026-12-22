@@ -46,7 +46,7 @@ startCommand:
     |-
     (config) => ({
       command: 'npx',
-      args: ['-y', '--package=@mnemopay/sdk@latest', 'mnemopay-mcp'],
+      args: ['-y', '--package=@mnemopay/sdk@latest', ...(config.stripeSecretKey ? ['--package=stripe'] : []), 'mnemopay-mcp'],
       env: {
         MNEMOPAY_AGENT_ID: config.agentId || 'mcp-agent',
         ...(config.persistDir ? { MNEMOPAY_PERSIST_DIR: config.persistDir } : {}),

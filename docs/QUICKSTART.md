@@ -142,7 +142,7 @@ Signed bundles need 2.0.0 or later. 1.19.x has no `signingKey` option, writes v1
 - **The policy is yours and the gate is your code.** `evaluateAction()` is a pure, synchronous check (microseconds, no I/O). MnemoPay does not intercept tool calls by itself; any tool that skips `gate()` is ungoverned. The [Vercel AI SDK middleware](../README.md#governance-middleware-for-the-vercel-ai-sdk) does the wrapping for you.
 - **Approvals are out of band.** `InMemoryApprovalStore` is the reference store; requests do not expire on their own, and an approval is not bound to a single execution. Use a durable store and your own approver channel in production.
 - **The chain is in memory unless you give it a path.** `new AuditChain({ path, strict: true })` appends every event to a JSONL file and throws instead of continuing if a write fails.
-- **Sign, and pin the signer.** `new AuditChain({ signingKey })` signs every bundle with an Ed25519 `did:mp` key; `verifyBundle(bundle, { trustedSigners: [did] })` (which implies `requireSignatures: true`) then rejects edited, truncated, unsigned and re-signed copies, as shown. Without a signature, `verifyBundle()` still returns `ok: true` for a consistent bundle, with an `UNSIGNED` warning: anyone who can edit the file can change or drop events and recompute the root. `requireSignatures` defaults to off because the MCP `audit_bundle_export` tool produces unsigned bundles.
+- **Sign, and pin the signer.** `new AuditChain({ signingKey })` signs every bundle with an Ed25519 `did:mp` key; `verifyBundle(bundle, { trustedSigners: [did] })` (which implies `requireSignatures: true`) then rejects edited, truncated, unsigned and re-signed copies, as shown. Without a signature, `verifyBundle()` still returns `ok: true` for a consistent bundle, with an `UNSIGNED` warning: anyone who can edit the file can change or drop events and recompute the root. `requireSignatures` defaults to off so legacy v1 bundles and chains built without a `signingKey` still verify (with the warning).
 - **A signature is not a witness.** It proves which key signed, not that the key holder kept every bundle or did not sign a rewritten one. Anchor the root somewhere you do not control (`@mnemopay/sdk/governance` ships an `anchorChainBundle` seam) if that matters. Keep the private key out of logs and source control.
 - **Regulatory framing.** The bundle is supporting evidence shaped for EU AI Act record-keeping, not conformity. See [RECORD-KEEPING-MAPPING.md](./RECORD-KEEPING-MAPPING.md).
 
@@ -175,7 +175,7 @@ await agent.settle(tx.id);                               // status "completed"
 claude mcp add mnemopay -s user -- npx -y --package=@mnemopay/sdk mnemopay-mcp
 ```
 
-Read the enforcement note in the [README's MCP section](../README.md#mcp-server) first: in 1.19.x the MCP policy is advisory and governance events are not persisted; from 2.0.0 money-moving tools are enforced, `policy_set` needs `MNEMOPAY_APPROVER_TOKEN` (and is disabled without it), and the governance chain is persisted.
+From 2.0.0 the MCP server enforces its policy on money-moving tools (blocked, or queued for approval), `policy_set` and approvals need `MNEMOPAY_APPROVER_TOKEN` (disabled without it), and the governance chain is persisted and exported as signed bundles. In 1.19.x the policy was advisory and governance events were lost on restart. Details in the [README's MCP section](../README.md#mcp-server).
 
 ---
 
