@@ -26,7 +26,7 @@ import {
 } from "../src/mcp/server.js";
 import { MnemoPayLite } from "../src/index.js";
 import { verifyBundle } from "../src/governance/index.js";
-import { GovernanceStore } from "../src/mcp/governance-store.js";
+import { GovernanceStore, tenantDirName } from "../src/mcp/governance-store.js";
 
 const FRAUD = {
   maxChargesPerMinute: 9999, maxChargesPerHour: 9999, maxChargesPerDay: 9999,
@@ -240,7 +240,7 @@ describe("G3: governance chain and policy survive a restart", () => {
     await executeTool(a, "policy_evaluate", { kind: "payment", target: "vendor", estimatedUsd: 2 });
     _resetTenantGovernanceForTests();
 
-    const file = path.join(govDir, "tenant-a", "events.jsonl");
+    const file = path.join(govDir, tenantDirName("tenant-a"), "events.jsonl");
     const lines = fs.readFileSync(file, "utf8").split("\n");
     lines[0] = lines[0].replace('"estimated_usd":400', '"estimated_usd":4');
     fs.writeFileSync(file, lines.join("\n"));
@@ -257,7 +257,7 @@ describe("G3: governance chain and policy survive a restart", () => {
     for (const usd of [1, 2, 3]) await executeTool(a, "policy_evaluate", { kind: "payment", target: "vendor", estimatedUsd: usd });
     _resetTenantGovernanceForTests();
 
-    const file = path.join(govDir, "tenant-a", "events.jsonl");
+    const file = path.join(govDir, tenantDirName("tenant-a"), "events.jsonl");
     const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
     fs.writeFileSync(file, lines.slice(0, 2).join("\n") + "\n" + lines[2].slice(0, 20)); // lose one, tear one
 
@@ -276,7 +276,7 @@ describe("G3: governance chain and policy survive a restart", () => {
     await executeTool(a, "policy_evaluate", { kind: "tool_call", target: "search" });
     _resetTenantGovernanceForTests();
     // Another live process (our parent) holding the lock and never releasing it.
-    fs.writeFileSync(path.join(govDir, "tenant-a", "lock"), JSON.stringify({ pid: process.ppid, at: new Date().toISOString() }));
+    fs.writeFileSync(path.join(govDir, tenantDirName("tenant-a"), "lock"), JSON.stringify({ pid: process.ppid, at: new Date().toISOString() }));
     process.env.MNEMOPAY_GOVERNANCE_LOCK_WAIT_MS = "100";
     try {
       await expect(executeTool(a, "charge", { amount: 5, reason: "small job delivered" })).rejects.toThrow(/locked/i);
@@ -290,8 +290,8 @@ describe("G3: governance chain and policy survive a restart", () => {
   it("a lock left by a dead process is taken over", async () => {
     const govDir = path.join(dir, "governance");
     configureGovernancePersistence(govDir);
-    fs.mkdirSync(path.join(govDir, "tenant-a"), { recursive: true });
-    fs.writeFileSync(path.join(govDir, "tenant-a", "lock"), JSON.stringify({ pid: 2 ** 22 + 12345, at: "2026-01-01T00:00:00Z" }));
+    fs.mkdirSync(path.join(govDir, tenantDirName("tenant-a")), { recursive: true });
+    fs.writeFileSync(path.join(govDir, tenantDirName("tenant-a"), "lock"), JSON.stringify({ pid: 2 ** 22 + 12345, at: "2026-01-01T00:00:00Z" }));
     const a = mk("tenant-a");
     const res = JSON.parse(await executeTool(a, "charge", { amount: 5, reason: "small job delivered" }));
     expect(res.txId).toBeTruthy();

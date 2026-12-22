@@ -19,6 +19,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { tenantDirName } from "../src/mcp/governance-store.js";
 
 const SERVER = path.resolve(__dirname, "..", "dist", "mcp", "server.js");
 const TOKEN = "e2e-approver-secret";
@@ -116,7 +117,7 @@ describe("MCP server over stdio: governance is enforced and durable", () => {
   }, 60_000);
 
   it("refuses to start on a tampered chain", () => {
-    const file = path.join(home, "data", "governance", "e2e-agent", "events.jsonl");
+    const file = path.join(home, "data", "governance", tenantDirName("e2e-agent"), "events.jsonl");
     const lines = fs.readFileSync(file, "utf8").split("\n");
     lines[0] = lines[0].replace('"estimated_usd":400', '"estimated_usd":4');
     fs.writeFileSync(file, lines.join("\n"));

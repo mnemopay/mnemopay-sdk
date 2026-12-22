@@ -1567,7 +1567,7 @@ const TOOL_DEFS = [
   },
   {
     name: "audit_bundle_export",
-    description: "Export everything recorded so far (policy verdicts, action records) as a Merkle-rooted, hash-chained audit bundle suitable as EU AI Act Article 12 record-keeping evidence. Pass the result to audit_bundle_verify to check it.",
+    description: "Export everything recorded so far (policy verdicts, enforcement decisions, executed side effects, action records) as an unsigned, Merkle-rooted audit bundle, shaped for Article 12-style record keeping. Unsigned means: it shows the events are consistent with its root, but whoever holds it can edit events and recompute the root, and events cut from the end are not detectable without a signature or external anchor. audit_bundle_verify checks it.",
     inputSchema: {
       type: "object" as const,
       properties: { meta: { type: "object", description: "Optional bundle metadata" } },
@@ -2428,7 +2428,17 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
           args_text: `${product.title ?? ""} ${product.merchantDomain ?? product.merchant ?? ""}`.trim(),
         },
         // NaN price -> the policy denies (invalid_amount) before this is ever queued.
-        queue: { tool: "shop_buy", amount: price, reason: `shop_buy: ${product.title ?? args.productId}`, toolArgs: parkableArgs(args, ["productId", "deliveryInstructions"]) },
+        queue: {
+          tool: "shop_buy",
+          amount: price,
+          reason: `shop_buy: ${product.title ?? args.productId}`,
+          // productTitle/productUrl/price are a snapshot for the approver's view; on
+          // approval the price is re-fetched and refused if it exceeds `amount`.
+          toolArgs: {
+            ...parkableArgs(args, ["productId", "deliveryInstructions"]),
+            productTitle: product.title, productUrl: product.url, price,
+          },
+        },
       }, ctx);
       if (parked) return parked;
       let order;
@@ -2443,33 +2453,26 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
         return `Order cancelled: ${order.failureReason}`;
       }
 
-      // If using a real provider (firecrawl/shopify), the purchase may need
-      // browser checkout to actually complete. Attempt it if buyer profile is configured.
+      // With a real provider the purchase still needs a browser checkout on the
+      // merchant site, paid with the configured card. That used to run here
+      // automatically, so the card was charged an amount the policy never saw.
+      // It is now a separate step: shop_checkout, which always needs approval.
       const providerName = commerce["provider"]?.name;
       if (product.url && (providerName === "firecrawl" || providerName === "shopify")) {
-        try {
-          const { CheckoutExecutor } = await import("../commerce/checkout/index.js");
-          const { loadProfileFromEnv } = await import("../commerce/checkout/profile.js");
-          const buyerProfile = loadProfileFromEnv();
-          if (buyerProfile) {
-            const executor = new CheckoutExecutor({ profile: buyerProfile, headless: true });
-            const checkoutResult = await executor.checkout(product.url);
-            if (checkoutResult.success) {
-              return JSON.stringify({
-                orderId: order.id,
-                product: order.product.title,
-                price: order.product.price,
-                status: "purchased",
-                escrowTxId: order.txId,
-                externalOrderId: checkoutResult.orderId,
-                confirmationUrl: checkoutResult.confirmationUrl,
-                totalCharged: checkoutResult.totalCharged,
-                message: "Purchase completed via browser checkout. Funds in escrow until delivery confirmed.",
-                remainingBudget: commerce.remainingBudget,
-              });
-            }
-          }
-        } catch { /* checkout executor not available — return standard result */ }
+        return JSON.stringify({
+          orderId: order.id,
+          product: order.product.title,
+          price: order.product.price,
+          status: order.status,
+          escrowTxId: order.txId,
+          checkout: {
+            required: true,
+            tool: "shop_checkout",
+            productUrl: product.url,
+            message: "Funds are in escrow. Completing the merchant checkout charges the configured card, so it is a separate shop_checkout call that a human approver must release.",
+          },
+          remainingBudget: commerce.remainingBudget,
+        });
       }
 
       return JSON.stringify({
@@ -2540,6 +2543,7 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
           tool: entry.tool ?? "charge",
           amount: entry.amount,
           reason: entry.reason,
+          ...(approvalDetails(entry) ? { details: approvalDetails(entry) } : {}),
           waitingSince: new Date(entry.createdAt).toISOString(),
           expiresIn: Math.max(0, Math.round((600_000 - (Date.now() - entry.createdAt)) / 1000)) + "s",
         }));
@@ -2590,6 +2594,11 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
       queue.refreshCharges(); // may have been queued (or already released) by another process
       const pending = queue.charges.get(args.requestId);
       if (!pending || !tenantOwns(pending.tenantId, me)) throw new Error(`No pending charge request ${args.requestId}`);
+      if (isExpired(pending)) {
+        queue.removeCharge(args.requestId);
+        recordOutcome(gov, "tool.executed", { tool: "charge_approve", request_id: args.requestId, outcome: "expired" });
+        throw new Error(`Request ${args.requestId} expired (older than 10 minutes) and was dropped; nothing was executed`);
+      }
       const releaseOnce = () => {
         // Removed only after the policy re-check passes; a concurrent approve loses here.
         if (!queue.removeCharge(args.requestId)) throw new Error(`No pending charge request ${args.requestId}`);
@@ -2602,6 +2611,7 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
         const out = await runTool(agent, parkedTool, { ...(pending.toolArgs ?? {}) }, {
           approvedRequestId: args.requestId,
           onApproved: releaseOnce,
+          approvedMaxUsd: pending.amount > 0 ? pending.amount : undefined,
         });
         let result: unknown = out;
         try { result = JSON.parse(out); } catch { /* plain-text result */ }
@@ -2612,7 +2622,7 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
       governSideEffect(gov, me, {
         tool: "charge",
         action: { kind: "payment", target: "charge", estimated_usd: pending.amount, args_text: String(pending.reason ?? "") },
-      }, { approvedRequestId: args.requestId, onApproved: releaseOnce });
+      }, { approvedRequestId: args.requestId, onApproved: releaseOnce, approvedMaxUsd: pending.amount });
       const req = pending;
       // Execute the real charge
       let tx;
@@ -2652,6 +2662,10 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
       if (!pending || !tenantOwns(pending.tenantId, me)) throw new Error(`No pending charge request ${args.requestId}`);
       const req = queue.removeCharge(args.requestId);
       if (!req) throw new Error(`No pending charge request ${args.requestId}`);
+      if (isExpired(req)) {
+        recordOutcome(gov, "tool.executed", { tool: "charge_reject", request_id: args.requestId, outcome: "expired" });
+        return JSON.stringify({ status: "expired", requestId: args.requestId, message: "Request had already expired; dropped. No money moved." });
+      }
       recordOutcome(gov, "tool.executed", { tool: "charge_reject", request_id: args.requestId, rejected_tool: req.tool ?? "charge" });
       return JSON.stringify({
         status: "rejected",
@@ -2868,7 +2882,8 @@ async function runTool(agent: Agent, name: string, args: Record<string, any>, ct
       if (gov.policyError) throw new Error(`Policy unavailable (fail closed): ${gov.policyError}`);
       const action = policyActionFromArgs(args);
       const risk = classifyRisk(action);
-      const verdict = evaluateAction(gov.policy, action, { rate_counter: gov.rateCounter });
+      // A dry run: reads the rate limits but does not use them up (only real attempts count).
+      const verdict = evaluateAction(gov.policy, action, { rate_counter: peekCounter(gov.rateCounter) });
       gov.ledger.auditChain().emit("policy.evaluated", { action, risk, verdict });
       return JSON.stringify({ action, risk, verdict, policy: gov.policy.policy.id }, null, 2);
     }
@@ -3424,14 +3439,39 @@ class TenantGovernance {
       this.loadErrorCode = err instanceof GovernanceStoreError ? err.code : "io";
       return;
     }
-    this.adoptPolicy(this.store.lastPolicySet());
+    this.adoptPolicyFromChain();
     // A policy set by another process sharing this store (e.g. the approver's
     // server) applies here as soon as we sync.
     this.store.onExternalEvents((events) => {
-      for (let i = events.length - 1; i >= 0; i--) {
-        if (events[i]!.kind === "policy.set") { this.adoptPolicy(events[i]!.payload); break; }
-      }
+      if (events.some((e) => e.kind === "policy.set" || e.kind === "audit.recovered")) this.adoptPolicyFromChain();
     });
+  }
+
+  /**
+   * The active policy is the last `policy.set` on the chain -- unless an
+   * `audit.recovered` event that re-acknowledged or lost events comes after it.
+   * Such a recovery means events were appended without acknowledgement or cut
+   * from the tail (a crash, or someone editing the files), so a policy.set in
+   * or before that gap is not trusted either way: neither a forged appended one
+   * nor an older, looser one exposed by deleting a newer one. Side-effect tools
+   * then refuse until an approver sets the policy again (fail closed).
+   */
+  private adoptPolicyFromChain(): void {
+    const events = this.store!.chain.events();
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!;
+      if (e.kind === "policy.set") { this.adoptPolicy(e.payload); return; }
+      if (e.kind === "audit.recovered") {
+        const p = e.payload as { unacknowledged_events?: number; missing_events?: number };
+        if ((p.unacknowledged_events ?? 0) > 0 || (p.missing_events ?? 0) > 0) {
+          this.policyError =
+            `the audit chain tail was recovered (${p.unacknowledged_events ?? 0} unacknowledged, ${p.missing_events ?? 0} missing events), ` +
+            "so the policy on the chain is not trusted until an approver sets it again with policy_set";
+          return;
+        }
+      }
+    }
+    // No policy.set at all: the built-in default applies.
   }
 
   private adoptPolicy(payload: Record<string, unknown> | null): void {
@@ -3509,6 +3549,11 @@ export function _governanceForTests(agent: Agent): TenantGovernance {
   return tenantGovernance(agent);
 }
 
+/** Test-only: the commerce engine shop_* tools use for this agent's tenant. */
+export function _commerceEngineForTests(agent: Agent): Promise<any> {
+  return getCommerceEngine(agent);
+}
+
 /** Test-only: drop all per-tenant governance state (closes stores, like a restart). */
 export function _resetTenantGovernanceForTests(): void {
   for (const g of _tenantGovernance.values()) g.close();
@@ -3534,6 +3579,26 @@ interface RunContext {
   approvedRequestId?: string;
   /** Runs once the policy re-check passes, before execution (removes the queue entry). */
   onApproved?: () => void;
+  /** USD amount the approver approved; a re-evaluated amount above it is refused. */
+  approvedMaxUsd?: number;
+}
+
+/**
+ * A view of a rate counter that reads but never records. Used for dry runs
+ * (policy_evaluate), which must not use up the caller's rate budget.
+ */
+const NO_RATE_LIMITS = {
+  observe() { /* not an attempt */ },
+  countWithin: () => 0,
+  prune() { /* no-op */ },
+} as unknown as InMemoryRateCounter;
+
+function peekCounter(counter: InMemoryRateCounter): InMemoryRateCounter {
+  return {
+    observe() { /* not an attempt */ },
+    countWithin: (key: string, windowMs: number, atMs: number) => counter.countWithin(key, windowMs, atMs),
+    prune() { /* no-op */ },
+  } as unknown as InMemoryRateCounter;
 }
 
 interface GovernedCall {
@@ -3583,7 +3648,10 @@ function governSideEffect(gov: TenantGovernance, me: string, call: GovernedCall,
   }
   let verdict: PolicyVerdict;
   try {
-    verdict = evaluateAction(gov.policy, call.action, { rate_counter: gov.rateCounter });
+    // Approval re-checks skip rate limits: the agent's attempt was rate-checked
+    // (and counted) when it was made; the approver releasing it is not a new attempt.
+    const counter = ctx.approvedRequestId ? NO_RATE_LIMITS : gov.rateCounter;
+    verdict = evaluateAction(gov.policy, call.action, { rate_counter: counter });
   } catch (err: any) {
     const message = err?.message || String(err);
     try { gov.emit("policy.enforced", { tool: call.tool, action: call.action, outcome: "error", error: message }); } catch { /* refusing anyway */ }
@@ -3595,6 +3663,18 @@ function governSideEffect(gov: TenantGovernance, me: string, call: GovernedCall,
   if (!("needs_approval" in verdict) && verdict.allowed === false) {
     gov.emit("policy.enforced", { ...base, outcome: "denied", ...(ctx.approvedRequestId ? { request_id: ctx.approvedRequestId } : {}) });
     throw new Error(`Blocked by policy ${policyId}: ${verdict.reason} (rule ${verdict.matched_rule}); ${call.tool} was not executed`);
+  }
+
+  // An approval covers the amount the approver saw. If the re-evaluated amount
+  // grew (e.g. a product's price rose after the request was queued), refuse and
+  // leave the request pending for the approver to reject.
+  const est = call.action.estimated_usd;
+  if (ctx.approvedRequestId && ctx.approvedMaxUsd !== undefined && typeof est === "number" && est > ctx.approvedMaxUsd + 0.005) {
+    gov.emit("policy.enforced", { ...base, outcome: "denied", request_id: ctx.approvedRequestId, note: "amount_exceeds_approval", approved_usd: ctx.approvedMaxUsd });
+    throw new Error(
+      `${call.tool} now costs ${est.toFixed(2)} USD, which exceeds the approved ${ctx.approvedMaxUsd.toFixed(2)} USD; ` +
+      "it was not executed (reject this request and ask for a new approval)",
+    );
   }
 
   const needsApproval = "needs_approval" in verdict || !!call.amountUnknown || !!call.alwaysQueue;
@@ -3650,6 +3730,30 @@ function recordOutcome(gov: TenantGovernance, kind: "tool.executed" | "tool.fail
   } catch (err: any) {
     gov.postExecFailure = `could not record ${kind} for ${String(payload.tool)}: ${err?.message || err}`;
     console.error(`[mnemopay-mcp] ${gov.postExecFailure}; further side-effect tools will refuse until restart`);
+  }
+}
+
+/** Queued requests expire after 10 minutes (the sweep also drops them every minute). */
+const APPROVAL_TTL_MS = 600_000;
+function isExpired(entry: { createdAt: number }): boolean {
+  return Date.now() - entry.createdAt > APPROVAL_TTL_MS;
+}
+
+/** What the approver needs to see to judge a parked call (shown by shop_pending_approvals). */
+function approvalDetails(entry: { tool?: string; toolArgs?: Record<string, unknown> }): Record<string, unknown> | undefined {
+  const a = entry.toolArgs ?? {};
+  switch (entry.tool) {
+    case "payout_create":
+      return {
+        accountName: a.accountName, accountNumber: a.accountNumber, bankCode: a.bankCode,
+        nativeAmount: a.amount, currency: process.env.PAYSTACK_CURRENCY || "NGN", reason: a.reason,
+      };
+    case "shop_buy":
+      return { productId: a.productId, productTitle: a.productTitle, productUrl: a.productUrl, price: a.price, deliveryInstructions: a.deliveryInstructions };
+    case "shop_checkout":
+      return { productUrl: a.productUrl, note: "card total unknown until the merchant computes it" };
+    default:
+      return undefined;
   }
 }
 
@@ -4668,26 +4772,32 @@ export async function startServer(): Promise<void> {
     // ── Commerce REST endpoints ──────────────────────────────────────────
     // Higher-level shopping flows on top of the core tools.
 
-    // One engine per tenant: a shared engine bound to the boot agent made every
-    // caller spend the boot wallet and share one mandate (audit S1).
-    const restCommerceEngines = new Map<string, any>();
-
+    // These routes share the per-tenant engine the shop_* MCP tools use, and
+    // every money-moving route goes through the same governed tool code
+    // (review of PR #53: they used to call the engine directly, bypassing the
+    // policy, and /purchase trusted a product + price from the request body).
     async function getCommerce(req: any) {
-      const acting = actingAgentFor(req);
-      const key = tenantIdOf(acting);
-      let engine = restCommerceEngines.get(key);
-      if (!engine) {
-        const { CommerceEngine } = await import("../commerce.js");
-        engine = new CommerceEngine(acting);
-        restCommerceEngines.set(key, engine);
-      }
-      return engine;
+      return getCommerceEngine(actingAgentFor(req));
     }
 
+    function approverArgs(req: any, body: Record<string, any>): Record<string, any> {
+      const hdr = req.headers["x-mnemopay-approver-token"];
+      return hdr ? { ...body, _approverToken: Array.isArray(hdr) ? hdr[0] : hdr } : { ...body };
+    }
+
+    function parsed(result: string): unknown {
+      try { return JSON.parse(result); } catch { return result; }
+    }
+
+    // A mandate sets the shopping budget and limits: a human decision, so it
+    // needs the approver credential (X-MnemoPay-Approver-Token).
     app.post("/api/commerce/mandate", mcpAuth, async (req: any, res: any) => {
       try {
-        const commerce = await getCommerce(req);
-        commerce.setMandate(req.body);
+        const body = approverArgs(req, req.body ?? {});
+        requireApprover(body);
+        const acting = actingAgentFor(req);
+        await executeTool(acting, "shop_set_mandate", req.body ?? {});
+        const commerce = await getCommerceEngine(acting);
         res.json({ ok: true, mandate: commerce.getMandate(), remainingBudget: commerce.remainingBudget });
       } catch (err: any) {
         res.status(400).json({ ok: false, error: err.message });
@@ -4704,11 +4814,18 @@ export async function startServer(): Promise<void> {
       }
     });
 
+    // Only the product id is taken from the body; price and details come from
+    // the provider, and the purchase is policy-enforced exactly like shop_buy.
     app.post("/api/commerce/purchase", mcpAuth, async (req: any, res: any) => {
       try {
-        const commerce = await getCommerce(req);
-        const order = await commerce.purchase(req.body.product, req.body.deliveryInstructions);
-        res.json({ ok: true, order });
+        const body = req.body ?? {};
+        const productId = typeof body.productId === "string" ? body.productId : body.product?.productId;
+        if (typeof productId !== "string" || !productId) throw new Error("productId is required");
+        const result = await executeTool(actingAgentFor(req), "shop_buy", {
+          productId,
+          ...(body.deliveryInstructions !== undefined ? { deliveryInstructions: body.deliveryInstructions } : {}),
+        });
+        res.json({ ok: true, result: parsed(result) });
       } catch (err: any) {
         res.status(400).json({ ok: false, error: err.message });
       }
@@ -4716,9 +4833,8 @@ export async function startServer(): Promise<void> {
 
     app.post("/api/commerce/confirm", mcpAuth, async (req: any, res: any) => {
       try {
-        const commerce = await getCommerce(req);
-        const order = await commerce.confirmDelivery(req.body.orderId);
-        res.json({ ok: true, order });
+        const result = await executeTool(actingAgentFor(req), "shop_confirm_delivery", { orderId: req.body?.orderId });
+        res.json({ ok: true, result: parsed(result) });
       } catch (err: any) {
         res.status(400).json({ ok: false, error: err.message });
       }

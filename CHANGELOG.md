@@ -24,18 +24,35 @@ Breaking:
   or set `MNEMOPAY_TRANSPORT=http` (the Dockerfile already passes `--http`).
 - `evaluateAction()`: a rule with `rate_limit` evaluated without a `rate_counter` now blocks
   (`reason: "rate_limit_unenforceable"`) instead of being silently skipped. Callers of the EU AI Act preset
-  (which rate-limits `llm_call`) must pass a counter, as the Vercel AI middleware and the MCP server do.
+  (which rate-limits `llm_call`) must pass a counter, as the Vercel AI middleware and the MCP server do;
+  `runSkill` now supplies one (new `rateCounter` option, default a fresh in-memory counter per run).
+- MCP `charge` rejects a missing, non-number, NaN, Infinity or non-positive `amount` up front with
+  "Amount must be a positive finite number", before the policy check (previously the SDK's own charge
+  validation rejected it after a `charge.failed` webhook with the SDK's error).
+- `shop_buy` no longer runs the browser checkout (which charges the configured card) by itself after
+  escrowing. With a real provider it returns `checkout: { required: true, tool: "shop_checkout", productUrl }`;
+  the checkout is a separate `shop_checkout` call, which always needs approval.
+- HTTP REST `/api/commerce/*`: `/mandate` needs the approver token (`X-MnemoPay-Approver-Token`);
+  `/purchase` takes only `productId` (or `product.productId`), uses the provider's price and runs the
+  governed `shop_buy` (so it may return `pending_approval`); `/purchase` and `/confirm` now respond
+  `{ ok, result }` (the tool result) instead of `{ ok, order }`. The routes share the MCP tools' per-tenant
+  commerce engine.
 
 Added:
-- MCP server: per-tenant governance store under `<persist dir>/governance/<tenant>/` (override with
+- MCP server: per-tenant governance store under `<persist dir>/governance/<tenant-slug>-<hash>/` (the hash of the
+  exact id keeps ids that differ only by case, or that Windows would rename, apart; override with
   `MNEMOPAY_GOVERNANCE_DIR`; opt out with `MNEMOPAY_GOVERNANCE_PERSIST=0`). The audit chain is appended to
   `events.jsonl` with a running hash in `chain.log`; the active policy is the last `policy.set` on the chain
   (which now carries the full policy and who authorised it). Both survive restarts. Every enforcement
   decision is recorded as `policy.enforced` (allowed / denied / queued / approved) and every side effect as
   `tool.executed` / `tool.failed`.
-- The chain is verified when loaded: an edited, reordered or deleted event refuses to load (the server
-  refuses to start for its boot tenant; other tenants' governance tools fail closed). A tail lost to a crash
-  or power cut is recovered and recorded on the chain as `audit.recovered`. Several processes (e.g. the
+- The chain is verified when loaded: an edited, reordered or replaced event inside the acknowledged chain
+  refuses to load (the server refuses to start for its boot tenant; other tenants' governance tools fail closed). A tail lost to a crash
+  or power cut, or edits confined to the tail (lines appended without acknowledgement, or acknowledged
+  lines deleted from the end), cannot be told apart from a crash: they are recovered and recorded on the
+  chain as `audit.recovered`, and the policy is then NOT taken from the chain -- side-effect tools refuse
+  until an approver calls `policy_set` again (so neither a forged appended `policy.set` nor an older,
+  looser policy exposed by deleting a newer one takes effect). Several processes (e.g. the
   agent's server and an approver's `--tools=hitl` server, or two MCP clients on one persist dir) can share a
   store: appends take a short lock and each process syncs and verifies the others' events, including policy
   changes. Limitation: there is no signing key, so someone who can write these files can rewrite them
@@ -46,6 +63,16 @@ Added:
   `structuredContent`.
 
 Fixed:
+- An approval covers the amount that was approved: if a parked call's amount grew before release (e.g. a
+  product's price rose), `charge_approve` refuses it and leaves it pending.
+- `charge_approve` / `charge_reject` treat requests older than 10 minutes as expired (approve refuses and
+  drops them) instead of relying on the once-a-minute sweep.
+- `shop_pending_approvals` shows what a parked call will do (`details`): payout account name/number, bank
+  code, native amount and currency; product id, title, url and price; checkout url.
+- Rate limits count real attempts only: `policy_evaluate` dry runs no longer use them up, and an approver
+  releasing a queued call is not rate-limited again (the agent's attempt was checked when it was made).
+- Governance store locks: an empty/unreadable lock older than 5 s (writer died mid-create) is stale, and a
+  failed lock write no longer leaves an empty lock behind.
 - Fail closed: if governance is unavailable, the stored policy cannot be restored, policy evaluation throws,
   or the decision cannot be written to the audit chain, the side effect does not run.
 - `evaluateAction()` no longer counts an attempt toward a rate limit when a later rule blocks it.

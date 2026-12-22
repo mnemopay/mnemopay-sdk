@@ -52,6 +52,8 @@ import type { ChainEvent } from "../governance/audit-chain.js";
 const GENESIS = "0".repeat(64);
 /** A lock older than this is stale even if its pid looks alive (pid reuse, hung writer). */
 const LOCK_STALE_MS = 30_000;
+/** An empty / unreadable lock (writer died between create and write) is stale after this. */
+const UNREADABLE_LOCK_STALE_MS = 5_000;
 
 export class GovernanceStoreError extends Error {
   constructor(message: string, readonly code: "verification_failed" | "locked" | "io") {
@@ -72,9 +74,15 @@ export interface RecoveryNote {
 }
 
 /** Directory name for a tenant: the id when it is filesystem-safe everywhere, else a hash. */
+/**
+ * Directory name for a tenant. Always `<lowercase slug>-<hash of the exact id>`:
+ * the slug keeps it readable, the hash keeps ids that a case-insensitive
+ * filesystem (Windows, macOS) or Windows name rules (trailing dots, reserved
+ * names like NUL/CON) would otherwise fold together ("Alice" vs "alice") apart.
+ */
 export function tenantDirName(tenantId: string): string {
-  if (/^[A-Za-z0-9._-]{1,64}$/.test(tenantId) && tenantId !== "." && tenantId !== "..") return tenantId;
-  return "t-" + createHash("sha256").update(tenantId).digest("hex").slice(0, 24);
+  const slug = tenantId.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 40) || "t";
+  return `${slug}-${createHash("sha256").update(tenantId).digest("hex").slice(0, 16)}`;
 }
 
 function pidAlive(pid: number): boolean {
@@ -108,7 +116,15 @@ function acquireLock(lockPath: string): void {
   for (;;) {
     try {
       const fd = fs.openSync(lockPath, "wx");
-      try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() })); } finally { fs.closeSync(fd); }
+      try {
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+      } catch (writeErr: any) {
+        // Don't leave an empty lock behind for everyone else to wait on.
+        try { fs.closeSync(fd); } catch { /* ignore */ }
+        try { fs.unlinkSync(lockPath); } catch { /* ignore */ }
+        throw new GovernanceStoreError(`cannot write governance lock: ${writeErr?.message || writeErr}`, "io");
+      }
+      fs.closeSync(fd);
       heldLocks.add(lockPath);
       if (!exitHookInstalled) {
         exitHookInstalled = true;
@@ -118,21 +134,28 @@ function acquireLock(lockPath: string): void {
       }
       return;
     } catch (err: any) {
+      if (err instanceof GovernanceStoreError) throw err;
       if (err?.code !== "EEXIST") {
         throw new GovernanceStoreError(`cannot create governance lock: ${err?.message || err}`, "io");
       }
     }
     // Someone holds it. Stale if the holder is dead, it is our own pid (we never
-    // leave it held between calls), or it has been held implausibly long.
+    // leave it held between calls), it has been held implausibly long, or it is
+    // empty/unreadable for longer than a create-then-write could take.
     let raw = "";
-    let holder = NaN;
     let ageMs = 0;
     try {
       raw = fs.readFileSync(lockPath, "utf8");
-      holder = Number(JSON.parse(raw)?.pid);
       ageMs = Date.now() - fs.statSync(lockPath).mtimeMs;
-    } catch { /* vanished or half-written: retry */ }
-    const stale = raw !== "" && (holder === process.pid ? !heldLocks.has(lockPath) : !pidAlive(holder) || ageMs > LOCK_STALE_MS);
+    } catch {
+      continue; // vanished between our create attempt and the read: retry now
+    }
+    let holder = NaN;
+    try { holder = Number(JSON.parse(raw)?.pid); } catch { /* unreadable */ }
+    const readable = Number.isInteger(holder) && holder > 0;
+    const stale = readable
+      ? (holder === process.pid ? !heldLocks.has(lockPath) : !pidAlive(holder) || ageMs > LOCK_STALE_MS)
+      : ageMs > UNREADABLE_LOCK_STALE_MS;
     if (stale) {
       try {
         // Only remove the lock we judged stale (not one a racing process just took).
