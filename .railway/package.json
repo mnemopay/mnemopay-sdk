@@ -1,0 +1,8 @@
+{
+  "name": "railway-iac",
+  "private": true,
+  "description": "Railway IaC SDK for railway.ts (run railway config plan from the repo root)",
+  "devDependencies": {
+    "railway": "^3.26.0"
+  }
+}
