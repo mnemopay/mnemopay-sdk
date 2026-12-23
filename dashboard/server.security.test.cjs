@@ -121,6 +121,32 @@ async function main() {
     });
     assert.strictEqual(late.status, 403, 'stale challenge cannot take over a claimed account');
 
+    // 4b. No account id: a new email signs up into its own personal account instead
+    // of being pointed at the shared "default" account (which it may not join).
+    _internals.createApiKey('default', 'shared-default'); // "default" exists, like production
+    const blankCh = await request('POST', '/api/v1/auth/challenge', { body: { accountId: '', email: 'New.User@fresh.test' } });
+    assert.strictEqual(blankCh.status, 201, `blank account id must start a sign-up, got ${blankCh.status} ${JSON.stringify(blankCh.body)}`);
+    const personal = blankCh.body.challenge.accountId;
+    assert(/^usr_[0-9a-f]{24}$/.test(personal), `personal account id expected, got ${personal}`);
+    const omittedCh = await request('POST', '/api/v1/auth/challenge', { body: { email: 'new.user@fresh.test' } });
+    assert.strictEqual(omittedCh.status, 201);
+    assert.strictEqual(omittedCh.body.challenge.accountId, personal, 'same email -> same personal account');
+    const blankVerify = await request('POST', '/api/v1/auth/verify', {
+      body: { challengeId: blankCh.body.challenge.id, code: blankCh.body.challenge.devCode },
+    });
+    assert.strictEqual(blankVerify.status, 201);
+    assert.strictEqual(blankVerify.body.accountId, personal);
+    assert.strictEqual(blankVerify.body.session.role, 'owner', 'new user owns their personal account');
+    const otherCh = await request('POST', '/api/v1/auth/challenge', { body: { email: 'someone.else@fresh.test' } });
+    assert.notStrictEqual(otherCh.body.challenge.accountId, personal, 'different emails get different accounts');
+    // An existing member signing in with no account id lands in the account they belong to.
+    const memberCh = await request('POST', '/api/v1/auth/challenge', { body: { accountId: '', email: 'owner@victim.test' } });
+    assert.strictEqual(memberCh.status, 201);
+    assert.strictEqual(memberCh.body.challenge.accountId, victim);
+    // Explicitly naming the shared default account is still refused for a stranger.
+    const namedDefault = await request('POST', '/api/v1/auth/challenge', { body: { accountId: 'default', email: 'stranger@fresh.test' } });
+    assert.strictEqual(namedDefault.status, 403);
+
     // 5. Provisioning: free is self-serve, paid is not.
     const paid = await request('POST', '/api/v1/billing/provision', { body: { plan: 'team' }, headers: { cookie: owner.cookie } });
     assert.strictEqual(paid.status, 402);

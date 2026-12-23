@@ -807,11 +807,29 @@ function assertEmailMayUseAccount(accountId, email) {
   }
 }
 
+// The account a sign-in with NO account id lands in. New users should not have to
+// guess an account id (the form used to pre-fill "default", an account that
+// exists, so every new email got "this email cannot sign in to that account").
+//   - an email that already belongs to accounts signs in to the oldest one;
+//   - otherwise it gets its own personal account, usr_<HMAC(email)>. The id is
+//     keyed by SESSION_SECRET so nobody can pre-claim another person's personal
+//     account by computing its id from their email.
+function personalAccountIdForEmail(email) {
+  return 'usr_' + crypto.createHmac('sha256', SESSION_SECRET).update(`personal-account:${email}`).digest('hex').slice(0, 24);
+}
+
+function accountIdForEmail(email) {
+  const memberships = Array.from(accountMembers.values())
+    .filter((member) => member.email === email)
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  return memberships[0]?.accountId || personalAccountIdForEmail(email);
+}
+
 function createAuthChallenge({ accountId, email, name }) {
-  const normalizedAccountId = String(accountId || DEFAULT_ACCOUNT_ID).trim().slice(0, 120);
   const normalizedEmail = String(email || '').trim().toLowerCase().slice(0, 180);
-  if (!normalizedAccountId) throw new Error('accountId required');
   if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) throw new Error('valid email required');
+  const requestedAccountId = String(accountId || '').trim().slice(0, 120);
+  const normalizedAccountId = requestedAccountId || accountIdForEmail(normalizedEmail);
   assertEmailMayUseAccount(normalizedAccountId, normalizedEmail);
   const now = new Date();
   const code = String(crypto.randomInt(100000, 1000000));
