@@ -43,3 +43,6 @@ build/
 out/
 .aider*
 stress-3m-run-*.log
+
+# Railway IaC: local cutover snapshot (undo data, not config)
+.railway/.cac-migration.json
