@@ -626,7 +626,7 @@ function BrainPanel({ onRefresh }) {
               {(graph.edges || []).slice(0, 12).map(edge => (
                 <div key={edge.id} className="px-3 py-2 border-b border-white/5">
                   <div className="text-xs text-teal font-mono">{sanitize(edge.predicate)}</div>
-                  <div className="text-xs text-gray-500 mt-1">{edge.subjectId.slice(0, 10)} -> {edge.objectId.slice(0, 10)} · weight {edge.weight || 1}</div>
+                  <div className="text-xs text-gray-500 mt-1">{edge.subjectId.slice(0, 10)} {'->'} {edge.objectId.slice(0, 10)} · weight {edge.weight || 1}</div>
                 </div>
               ))}
               {(!graph.edges || graph.edges.length === 0) && <div className="px-3 py-6 text-center text-sm text-gray-500">No edges yet.</div>}
