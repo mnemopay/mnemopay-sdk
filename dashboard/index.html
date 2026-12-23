@@ -64,11 +64,15 @@ const ACCOUNT_STORAGE_KEY = 'mnemopay.dashboard.account';
 
 function getAccountId() {
   const stored = localStorage.getItem(ACCOUNT_STORAGE_KEY);
-  return (stored && stored.trim()) || 'default';
+  // No stored account: leave it blank. Sign-in with a blank account id puts a new
+  // email in its own personal account (it used to pre-fill "default", which a new
+  // email may not join, so new users could not sign in).
+  const value = (stored && stored.trim()) || '';
+  return value === 'default' ? '' : value;
 }
 
 function setAccountId(accountId) {
-  localStorage.setItem(ACCOUNT_STORAGE_KEY, accountId || 'default');
+  localStorage.setItem(ACCOUNT_STORAGE_KEY, accountId || '');
 }
 
 function accountHeaders() {
@@ -88,7 +92,11 @@ const api = {
       body: JSON.stringify(body),
       credentials: 'same-origin',
     });
-    if (!res.ok) throw new Error(`API error: ${res.status}`);
+    if (!res.ok) {
+      let message = `API error: ${res.status}`;
+      try { const data = await res.json(); if (data && data.error) message = data.error; } catch (_) { /* not JSON */ }
+      throw new Error(message);
+    }
     return res.json();
   },
   async del(path) {
@@ -796,7 +804,7 @@ function ControlAuditPanel({ events }) {
 }
 
 function SessionPanel({ session, accountId, members = [], onLogin, onLogout, onRefresh }) {
-  const [nextAccount, setNextAccount] = useState(accountId || 'default');
+  const [nextAccount, setNextAccount] = useState(accountId || '');
   const [email, setEmail] = useState('');
   const [authCode, setAuthCode] = useState('');
   const [challenge, setChallenge] = useState(null);
@@ -805,19 +813,29 @@ function SessionPanel({ session, accountId, members = [], onLogin, onLogout, onR
   const [memberRole, setMemberRole] = useState('member');
 
   useEffect(() => {
-    setNextAccount(accountId || 'default');
+    setNextAccount(accountId || '');
   }, [accountId]);
 
   const requestCode = async () => {
-    const payload = await api.post('/api/v1/auth/challenge', { accountId: nextAccount, email });
-    setChallenge(payload.challenge);
-    setAuthCode(payload.challenge?.devCode || '');
-    setStatus(payload.challenge?.devCode ? `Dev code ready: ${payload.challenge.devCode}` : `Code sent to ${payload.challenge?.email || email}.`);
+    if (!email.trim()) { setStatus('Enter your email to get a sign-in code.'); return; }
+    try {
+      const payload = await api.post('/api/v1/auth/challenge', { accountId: nextAccount.trim(), email: email.trim() });
+      setChallenge(payload.challenge);
+      setAuthCode(payload.challenge?.devCode || '');
+      setStatus(payload.challenge?.devCode ? `Dev code ready: ${payload.challenge.devCode}` : `Code sent to ${payload.challenge?.email || email}. Enter it below.`);
+    } catch (e) {
+      setStatus(`Could not send a code: ${e.message}`);
+    }
   };
 
   const verifyCode = async () => {
     if (!challenge?.id || !authCode.trim()) return;
-    await onLogin(challenge.id, authCode);
+    try {
+      await onLogin(challenge.id, authCode);
+    } catch (e) {
+      setStatus(`Could not sign in: ${e.message}`);
+      return;
+    }
     setStatus('Signed in with passwordless code.');
     setChallenge(null);
     setAuthCode('');
@@ -836,7 +854,7 @@ function SessionPanel({ session, accountId, members = [], onLogin, onLogout, onR
         <div>
           <p className="text-xs uppercase tracking-wider text-teal mb-2">Console Session</p>
           <h3 className="text-xl font-bold text-white">{session?.authenticated ? 'Signed session active' : 'Passwordless console sign-in'}</h3>
-          <p className="text-sm text-gray-400 mt-2">Request a short-lived email code, then verify it to bind dashboard actions to an account.</p>
+          <p className="text-sm text-gray-400 mt-2">Enter your email to get a short-lived sign-in code. New here? Leave the account id blank and we create your account. To join a team account, enter its id.</p>
         </div>
         {session?.authenticated && (
           <button onClick={onLogout} className="px-4 py-2 bg-red-500/15 border border-red-500/25 text-red-200 rounded-lg text-sm">Sign out</button>
@@ -844,9 +862,9 @@ function SessionPanel({ session, accountId, members = [], onLogin, onLogout, onR
       </div>
       <div className="grid md:grid-cols-4 gap-3 mt-4">
         <input className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none"
-          value={nextAccount} onChange={e => setNextAccount(e.target.value)} placeholder="account id" />
+          value={nextAccount} onChange={e => setNextAccount(e.target.value)} placeholder="account id (optional)" />
         <input className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none"
-          value={email} onChange={e => setEmail(e.target.value)} placeholder="email" />
+          type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="email" />
         <button onClick={requestCode} className="px-4 py-2 bg-white/5 border border-white/10 text-gray-300 rounded-lg text-sm">Request Code</button>
         <input className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none"
           value={authCode} onChange={e => setAuthCode(e.target.value)} placeholder="6-digit code" />
