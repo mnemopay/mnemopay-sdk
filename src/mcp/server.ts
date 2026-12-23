@@ -773,6 +773,41 @@ export function resolveTransport(argv: string[], env: NodeJS.ProcessEnv): "http"
   return (env.MNEMOPAY_TRANSPORT || "").toLowerCase() === "http" ? "http" : "stdio";
 }
 
+/**
+ * `--help` / `--version` must answer and exit. Without this, `npx @mnemopay/sdk --help`
+ * started the stdio server, which in a terminal looks like a hang waiting on stdin.
+ */
+export function cliInfoRequest(argv: string[]): "help" | "version" | null {
+  const args = argv.slice(2);
+  if (args.includes("--help") || args.includes("-h")) return "help";
+  if (args.includes("--version") || args.includes("-v")) return "version";
+  return null;
+}
+
+export function cliUsage(): string {
+  return [
+    `mnemopay-mcp ${PKG_VERSION}: MnemoPay MCP server (governance, memory, wallet)`,
+    "",
+    "Usage:",
+    "  npx -y --package=@mnemopay/sdk mnemopay-mcp [options]",
+    "  npx -y @mnemopay/sdk [options]",
+    "",
+    "Options:",
+    "  --tools=<groups>   comma-separated tool groups (default: essentials)",
+    `                     groups: ${Object.keys(TOOL_GROUPS).concat(Object.keys(GROUP_ALIASES)).join(", ")}`,
+    "  --http             serve HTTP instead of stdio (port from PORT, default 3200)",
+    "  --stdio            force stdio (the default)",
+    "  -h, --help         show this help",
+    "  -v, --version      print the version",
+    "",
+    "Started without --help it speaks MCP over stdio: add it to an MCP client, e.g.",
+    "  claude mcp add mnemopay -s user -- npx -y --package=@mnemopay/sdk mnemopay-mcp",
+    "",
+    "Environment: MNEMOPAY_TOOLS, MNEMOPAY_PERSIST_DIR, MNEMOPAY_APPROVER_TOKEN, MNEMOPAY_TRANSPORT.",
+    "Docs: https://github.com/mnemopay/mnemopay-sdk#readme",
+  ].join("\n");
+}
+
 function getToolFilterSpec(argv: string[]): string | undefined {
   const flagEq = argv.find(a => a.startsWith("--tools="));
   if (flagEq) return flagEq.slice("--tools=".length);
@@ -4927,7 +4962,12 @@ export default function createSandboxServer(): Server {
   return server;
 }
 
-if (require.main === module) {
+const infoRequest = require.main === module ? cliInfoRequest(process.argv) : null;
+if (infoRequest === "help") {
+  process.stdout.write(cliUsage() + "\n");
+} else if (infoRequest === "version") {
+  process.stdout.write(PKG_VERSION + "\n");
+} else if (require.main === module) {
   startServer().catch((err) => {
     console.error("Failed to start MCP server:", err);
     process.exit(1);
