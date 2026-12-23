@@ -251,7 +251,7 @@ function resolveAgentConfig(): ResolvedAgentConfig {
  * identical except for their agent id (which keys the wallet/ledger/memory and
  * the on-disk `${agentId}.json` persistence file).
  */
-function buildAgentFor(agentId: string): Agent {
+function buildAgentFor(agentId: string, opts: { sandbox?: boolean } = {}): Agent {
   const cfg = resolveAgentConfig();
 
   if (cfg.mode === "production") {
@@ -269,7 +269,10 @@ function buildAgentFor(agentId: string): Agent {
     debug: cfg.debug,
     recall: cfg.recall,
     openaiApiKey: cfg.openaiApiKey,
-    paymentRail: cfg.paymentRail,
+    // A sandbox (test-mode) tenant never touches the process's real rail: its
+    // charges escrow on an in-memory MockRail, so a free sandbox key cannot
+    // create objects on a live Stripe account.
+    paymentRail: opts.sandbox ? new MockRail() : cfg.paymentRail,
     fraud: cfg.fraud,
   });
 
@@ -369,7 +372,11 @@ export class AgentRegistry {
   /** Cap the number of distinct tenant agents held in-process (DoS guard). */
   static readonly MAX_TENANTS = 10_000;
 
-  constructor(private readonly bootAgent: Agent) {}
+  /**
+   * @param isSandbox tells whether a tenant id belongs to a test-mode (sandbox)
+   *   tenant; those get an in-memory MockRail instead of the process rail.
+   */
+  constructor(private readonly bootAgent: Agent, private readonly isSandbox?: (agentId: string) => boolean) {}
 
   /** The process boot agent (fallback when no per-request identity is given). */
   get boot(): Agent {
@@ -394,7 +401,7 @@ export class AgentRegistry {
       if (this.cache.size >= AgentRegistry.MAX_TENANTS) {
         throw new Error("Too many tenant agents in-process");
       }
-      agent = buildAgentFor(id);
+      agent = buildAgentFor(id, { sandbox: this.isSandbox?.(id) === true });
       this.cache.set(id, agent);
     }
     return agent;
@@ -467,6 +474,8 @@ interface TenantKeyRecord {
   plan?: string;
   email?: string;
   createdAt: string;
+  /** test = sandbox tenant (MockRail); live = the process rail. Absent on keys minted before 2.0.1. */
+  mode?: "test" | "live";
   /** Set when a key is revoked; lookups then miss. */
   revokedAt?: string;
 }
@@ -546,6 +555,11 @@ export class TenantKeyStore {
     return this.file.records.find(r => r.agentId === agentId && !r.revokedAt) || null;
   }
 
+  /** Mode of the tenant's active key ("test" = sandbox), or undefined when it has none. */
+  modeForAgent(agentId: string): "test" | "live" | undefined {
+    return this.activeForAgent(agentId)?.mode;
+  }
+
   /**
    * Mint (or idempotently return) a working API key for a tenant.
    *
@@ -580,6 +594,7 @@ export class TenantKeyStore {
       plan,
       email,
       createdAt: new Date().toISOString(),
+      mode,
     });
     this.persist();
     return { agentId, apiKey, created: true };
@@ -4108,10 +4123,6 @@ async function buildCommerceEngine(agent: Agent, tenant: string): Promise<any> {
 
 export async function startServer(): Promise<void> {
   const agent = createAgent();
-  // Multi-tenant wallet routing: one boot agent + a lazily-built per-tenant
-  // agent (own wallet/ledger/memory/persistence file). When a request carries
-  // no identity, registry.resolve() returns the boot agent unchanged.
-  const registry = new AgentRegistry(agent);
 
   // Self-serve API-key store: maps a minted `mp_…` key → its tenant agent id.
   // Persisted alongside the per-tenant wallet files so a restart keeps keys
@@ -4121,6 +4132,12 @@ export async function startServer(): Promise<void> {
   // tenancy through the upstream services).
   const cfg = resolveAgentConfig();
   const tenantKeys = new TenantKeyStore(cfg.persistDir ?? null);
+
+  // Multi-tenant wallet routing: one boot agent + a lazily-built per-tenant
+  // agent (own wallet/ledger/memory/persistence file). When a request carries
+  // no identity, registry.resolve() returns the boot agent unchanged. Tenants
+  // whose key was minted in test mode (free sandbox) run on a MockRail.
+  const registry = new AgentRegistry(agent, (id) => tenantKeys.modeForAgent(id) === "test");
 
   // Durable governance (review G3): audit chain + active policy per tenant on disk.
   const governanceRoot = resolveGovernanceRoot(process.env, cfg.persistDir);
@@ -4506,7 +4523,6 @@ export async function startServer(): Promise<void> {
     const REQUIRE_PORTAL_AUTH = process.env.REQUIRE_PORTAL_AUTH !== "false";
 
     async function portalKeyAuth(req: any, res: any, next: any) {
-      if (!REQUIRE_PORTAL_AUTH) return next();
       if (req.path === "/health" || req.path.startsWith("/.well-known")) return next();
 
       const apiKey = req.headers["x-api-key"] || req.query.key;
@@ -4516,12 +4532,16 @@ export async function startServer(): Promise<void> {
       // validated LOCALLY (no round-trip to the BizSuite portal). A hit both
       // authenticates the caller and pins the acting tenant agent id, so the
       // emitted key alone is enough to make a scoped, authenticated charge.
+      // This runs whether or not the BizSuite portal check is on: with
+      // REQUIRE_PORTAL_AUTH=false the local keys used to be ignored entirely,
+      // so every self-serve key got 401 on its first call.
       const tenantRec = tenantKeys.lookup(String(apiKey));
       if (tenantRec) {
         req._tenantAgentId = tenantRec.agentId;
         req._localTenantKey = true;
         return next();
       }
+      if (!REQUIRE_PORTAL_AUTH) return next();
 
       try {
         const resp = await fetch(`${PORTAL_URL}/portal/verify-key`, {
@@ -4598,6 +4618,26 @@ export async function startServer(): Promise<void> {
       next();
     }
 
+    // /api/:tool also accepts a self-serve tenant key (x-api-key) in place of the
+    // operator bearer. The key pins its own tenant (see actingAgentFor), and it
+    // may not reach the tools that act with this server's own credentials:
+    // Stripe customer/payment-method management and the Agent OS / organization
+    // / operator tools (those use the operator's org keys, not the tenant's).
+    const TENANT_KEY_BLOCKED_TOOLS = new Set(
+      ["payments", "agent_os", "organization_admin", "operator"].flatMap((g) => TOOL_GROUPS[g]),
+    );
+    function apiAuth(req: any, res: any, next: any) {
+      if (req._localTenantKey) {
+        if (TENANT_KEY_BLOCKED_TOOLS.has(req.params?.tool)) {
+          res.status(403).json({ error: `A tenant API key cannot call ${req.params.tool}` });
+          return;
+        }
+        next();
+        return;
+      }
+      mcpAuth(req, res, next);
+    }
+
     // ── Tenant provisioning (self-serve buy-path) ───────────────────────
     // Guarded by a dedicated provisioner secret — NOT the per-tenant keys and
     // NOT the MCP bearer. Only the site's Stripe webhook (holding
@@ -4645,7 +4685,7 @@ export async function startServer(): Promise<void> {
         // body.mode for an explicit test/live split independent of the rail.
         const railIsLive =
           (process.env.MNEMOPAY_PAYMENT_RAIL || "").toLowerCase() === "stripe" &&
-          (process.env.STRIPE_SECRET_KEY || "").startsWith("sk_live_");
+          /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY || "");
         const mode: "test" | "live" = body.mode === "live" || body.mode === "test"
           ? body.mode
           : railIsLive ? "live" : "test";
@@ -4784,7 +4824,7 @@ export async function startServer(): Promise<void> {
     }
 
     // Generic tool executor: POST /api/:tool
-    app.post("/api/:tool", mcpAuth, async (req: any, res: any) => {
+    app.post("/api/:tool", apiAuth, async (req: any, res: any) => {
       const toolName = req.params.tool;
       const validTools = TOOLS.map(t => t.name);
       if (!validTools.includes(toolName)) {
