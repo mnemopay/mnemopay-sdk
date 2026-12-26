@@ -4,6 +4,39 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Payments: unpaid charges, settled refunds, disputed refunds; dashboard sign-in codes
+
+Security / correctness:
+- `settle()` no longer credits the wallet when the payment rail says the payment did not happen. It used to
+  store whatever `capturePayment()` returned on `tx.externalStatus` and credit the net amount regardless, so a
+  Paystack checkout that verified as `failed`/`abandoned`, or a Lightning invoice still `pending`, produced real
+  wallet balance. Now only a confirmed capture status (`captured`, `succeeded`, `success`, `settled`, `paid`,
+  `completed`, `complete`; see `RAIL_CAPTURED_STATUSES` / `isRailCaptureSettled`) moves money. Anything else
+  throws a `RailCaptureError`, leaves the charge `pending` (so `settle()` can be retried once the payer pays, or
+  the hold refunded/expired), records a `payment:capture_unconfirmed` audit entry and emits the same event.
+- `StripeRail.reversePayment()` / `StripeMPPRail.reversePayment()` refund settled charges. They used to call
+  `paymentIntents.cancel` unconditionally, which Stripe rejects on a captured (`succeeded`) PaymentIntent, so
+  every refund of a settled Stripe charge threw. They now retrieve the intent and use `refunds.create`
+  (idempotency key `refund_<pi>_<cents>`, partial refunds capped at the captured amount) for succeeded intents,
+  `cancel` for uncaptured holds, and report `reversed` without another call for already-cancelled intents.
+  Shared helper exported as `reverseStripePaymentIntent`.
+- `refund()` of a **disputed** charge now debits the wallet by the net amount, writes the ledger reversal, resets
+  the streak/reputation like any other refund, closes the open dispute as `resolved_refunded`, and decrements the
+  dispute counter. It used to flip the status to `refunded` and leave the settled money in the wallet with no
+  ledger entry. `refund()` also stops decrementing the pending-charge counter for charges that were already
+  settled (only a `pending` refund releases a pending slot).
+- Dashboard (`dashboard/server.js`): sign-in codes are never returned in HTTP responses in production, even
+  when `MNEMOPAY_AUTH_RETURN_CODES=true`; outside production they are returned only with that explicit flag.
+  Before, `flag || !PROD` echoed the code on every non-production deployment, and the flag alone echoed it in
+  production. `POST /api/v1/auth/verify` now requires the server-issued `challengeId` (400 when missing or
+  malformed, 404 when never issued) and a non-empty `code` before any lookup.
+
+Tests: `tests/settle-capture-status.test.ts`, `tests/refund-settled-and-disputed.test.ts`,
+`dashboard/server.auth-codes.test.cjs` (runs each NODE_ENV/flag combination in its own process; part of
+`npm run test:smoke`).
+
 ## [2.0.0] - 2026-12-22
 
 ### SDK governance: FiscalGate and audit bundles (PR #54)

@@ -13,7 +13,7 @@
 import { RecallEngine, type RecallStrategy, type EmbeddingProvider, type RecallEngineConfig } from "./recall/engine.js";
 import type { PersistenceOptions, PersistenceAdapter } from "./recall/persistence/types.js";
 import { FraudGuard, type FraudConfig, type RiskAssessment, type Dispute, type PlatformFeeRecord, type RequestContext } from "./fraud.js";
-import { type PaymentRail, type HoldOptions, MockRail } from "./rails/index.js";
+import { type PaymentRail, type HoldOptions, MockRail, RailCaptureError, isRailCaptureSettled } from "./rails/index.js";
 import { type StorageAdapter, JSONFileStorage } from "./storage/sqlite.js";
 import { Ledger, type LedgerEntry, type LedgerSummary, type AccountBalance, type Currency } from "./ledger.js";
 import { IdentityRegistry, constantTimeEqual, type AgentIdentity, type CapabilityToken, type Permission, type IdentityVerification, type KYARecord } from "./identity.js";
@@ -1682,6 +1682,28 @@ export class MnemoPayLite extends EventEmitter {
       if (tx.externalId) {
         const capture = await this.paymentRail.capturePayment(tx.externalId, tx.amount);
         tx.externalStatus = capture.status;
+        // The rail must say the money moved before anything below runs. Paystack
+        // reports "failed"/"abandoned" for a declined or abandoned checkout and
+        // Lightning reports "pending" for an unpaid invoice; previously each of
+        // those still credited the wallet. The charge stays pending so settle()
+        // can be retried once the payer pays (or the hold refunded/expired).
+        if (!isRailCaptureSettled(capture.status)) {
+          this.audit("payment:capture_unconfirmed", {
+            id: tx.id, amount: tx.amount, rail: this.paymentRail.name,
+            externalId: tx.externalId, externalStatus: capture.status,
+          });
+          if (this._hasPersist) this._saveToDisk();
+          this.emit("payment:capture_unconfirmed", { id: tx.id, status: capture.status, rail: this.paymentRail.name });
+          this.log(`Settle refused for tx ${tx.id}: ${this.paymentRail.name} reported "${capture.status}" — wallet not credited`);
+          throw new RailCaptureError(
+            this.paymentRail.name,
+            new Error(`rail reported payment status "${capture.status}"`),
+            {
+              externalId: tx.externalId, amount: tx.amount, agentId: this.agentId,
+              hint: `payment not confirmed by ${this.paymentRail.name} — charge ${tx.id} stays pending and the wallet was not credited`,
+            },
+          );
+        }
       }
 
       // 3. Apply platform fee
@@ -1808,13 +1830,19 @@ export class MnemoPayLite extends EventEmitter {
       }
     }
 
-    // Reverse on external rail
+    // Reverse on external rail. For a settled charge the rail refunds the
+    // captured payment (Stripe: refunds.create); for a pending hold it
+    // releases the authorization.
     if (tx.externalId) {
       const reversal = await this.paymentRail.reversePayment(tx.externalId, tx.amount);
       tx.externalStatus = reversal.status;
     }
 
-    if (tx.status === "completed") {
+    const priorStatus = tx.status;
+    if (priorStatus === "completed" || priorStatus === "disputed") {
+      // Both states hold settled money in the wallet: dispute() only flags a
+      // settlement, it does not move funds. Refunding a disputed charge used to
+      // flip the status without debiting the wallet or touching the ledger.
       // Refund the net amount (platform fee is NOT refunded)
       const refundAmount = tx.netAmount ?? tx.amount;
       this._wallet = Math.max(this._wallet - refundAmount, 0);
@@ -1825,19 +1853,29 @@ export class MnemoPayLite extends EventEmitter {
 
       // Ledger: reverse the net settlement
       this.ledger.recordRefund(this.agentId, tx.id, refundAmount, tx.counterpartyId);
-    } else if (tx.status === "pending") {
+
+      if (priorStatus === "disputed") {
+        // Close the open dispute with the outcome the money now reflects, so
+        // fraud state, counters and the ledger agree (mirrors resolveDispute).
+        const open = this.fraud.getDisputes(this.agentId).find((d) => d.txId === tx.id && d.status === "open");
+        if (open) this.fraud.resolveDispute(open.id, "refund");
+        this._disputeCount = Math.max(this._disputeCount - 1, 0);
+      }
+    } else if (priorStatus === "pending") {
       // Ledger: release escrow back to agent
       this.ledger.recordCancellation(this.agentId, tx.amount, tx.id);
     }
     tx.status = "refunded";
 
-    this.audit("payment:refunded", { id: tx.id, amount: tx.amount, netRefunded: tx.netAmount ?? tx.amount });
+    this.audit("payment:refunded", { id: tx.id, amount: tx.amount, netRefunded: tx.netAmount ?? tx.amount, priorStatus });
     this.emit("payment:refunded", { id: tx.id });
     this.adaptive.observe({ type: "refund", agentId: this.agentId, amount: tx.amount, timestamp: Date.now() });
-    this.log(`Refunded $${tx.amount.toFixed(2)} → reputation: ${this._reputation.toFixed(2)}`);
+    this.log(`Refunded $${tx.amount.toFixed(2)} (was ${priorStatus}) → reputation: ${this._reputation.toFixed(2)}`);
     // Evict terminal tx from map
     this._refundedCount++;
-    this._pendingCount = Math.max(0, this._pendingCount - 1);
+    // Only a pending charge was still counted as pending; settle() already
+    // decremented for completed/disputed ones.
+    if (priorStatus === "pending") this._pendingCount = Math.max(0, this._pendingCount - 1);
     this._recentTxBuffer.push({ ...tx });
     if (this._recentTxBuffer.length > MnemoPayLite.TX_HISTORY_BUFFER) {
       this._recentTxBuffer.shift();
@@ -2652,7 +2690,8 @@ export { FraudGuard, RateLimiter, DEFAULT_FRAUD_CONFIG, DEFAULT_RATE_LIMIT } fro
 export type { FraudConfig, FeeTier, FraudSignal, RiskAssessment, Dispute, PlatformFeeRecord, RequestContext, RateLimitConfig, GeoProfile, GeoFraudConfig } from "./fraud.js";
 export { IsolationForest, TransactionGraph, BehaviorProfile } from "./fraud-ml.js";
 export type { CollusionSignal, DriftSignal, BehaviorSnapshot } from "./fraud-ml.js";
-export { MockRail, StripeRail, LightningRail, PaystackRail, StripeMPPRail, X402Rail, GoogleAP2Rail, validateMandate, BASE_MAINNET_CHAIN_ID, BASE_SEPOLIA_CHAIN_ID, ETH_MAINNET_CHAIN_ID, USDC_CONTRACTS, USDC_DECIMALS, NIGERIAN_BANKS } from "./rails/index.js";
+export { MockRail, StripeRail, LightningRail, PaystackRail, StripeMPPRail, X402Rail, GoogleAP2Rail, validateMandate, BASE_MAINNET_CHAIN_ID, BASE_SEPOLIA_CHAIN_ID, ETH_MAINNET_CHAIN_ID, USDC_CONTRACTS, USDC_DECIMALS, NIGERIAN_BANKS, RailCaptureError, runRailCapture, RAIL_CAPTURED_STATUSES, isRailCaptureSettled, reverseStripePaymentIntent } from "./rails/index.js";
+export type { RailCaptureErrorContext } from "./rails/index.js";
 export type { PaymentRail, PaymentRailResult, HoldOptions, PaystackConfig, PaystackCurrency, PaystackHoldResult, PaystackVerifyResult, PaystackTransferRecipient, PaystackTransferResult, PaystackWebhookEvent, StripeMPPOptions, X402Options, X402Signer, X402AuthorizationPayload, TransferWithAuthorizationTypedData, AP2Mandate, AP2Intent, AP2Signer, AP2Options, AP2SettlementResponse, AP2MandateValidation } from "./rails/index.js";
 export { SQLiteStorage, JSONFileStorage } from "./storage/sqlite.js";
 export type { StorageAdapter, PersistedState } from "./storage/sqlite.js";

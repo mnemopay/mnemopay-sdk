@@ -34,6 +34,17 @@ function makeMockStripe(): { client: any; calls: Call[] } {
         calls.push({ method: "paymentIntents.cancel", args: [id] });
         return { id, status: "canceled" };
       },
+      // reversePayment looks the intent up first to pick cancel vs refund.
+      retrieve: async (id: string) => {
+        calls.push({ method: "paymentIntents.retrieve", args: [id] });
+        return { id, status: "requires_capture", amount_received: 0 };
+      },
+    },
+    refunds: {
+      create: async (params: any, options?: any) => {
+        calls.push({ method: "refunds.create", args: [params, options] });
+        return { id: "re_mpp_test_1", status: "succeeded" };
+      },
     },
   };
 
@@ -200,11 +211,11 @@ describe("StripeMPPRail — reversePayment", () => {
     rail = StripeMPPRail.fromClient(mock.client);
   });
 
-  it("cancels the PaymentIntent and reports reversed", async () => {
+  it("cancels an uncaptured PaymentIntent and reports reversed", async () => {
     const res = await rail.reversePayment("pi_mpp_test_123", 25);
     expect(res.externalId).toBe("pi_mpp_test_123");
     expect(res.status).toBe("reversed");
-    expect(mock.calls[0].method).toBe("paymentIntents.cancel");
+    expect(mock.calls.map((c) => c.method)).toEqual(["paymentIntents.retrieve", "paymentIntents.cancel"]);
   });
 
   it("rejects empty externalId", async () => {
