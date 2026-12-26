@@ -27,6 +27,7 @@
  */
 
 import type { PaymentRail, PaymentRailResult, HoldOptions } from "./index.js";
+import { reverseStripePaymentIntent } from "./stripe-reverse.js";
 
 /**
  * Construction options for StripeMPPRail. Distinct from the constructor
@@ -208,15 +209,15 @@ export class StripeMPPRail implements PaymentRail {
     }
   }
 
+  /**
+   * Release an uncaptured hold (cancel) or refund a captured charge
+   * (refunds.create). See stripe-reverse.ts.
+   */
   async reversePayment(
     externalId: string,
-    _amount: number,
+    amount: number,
   ): Promise<PaymentRailResult> {
     if (!externalId) throw new Error("StripeMPPRail.reversePayment: externalId is required");
-    const intent = await this.stripe.paymentIntents.cancel(externalId);
-    return {
-      externalId: intent.id,
-      status: intent.status === "canceled" ? "reversed" : intent.status,
-    };
+    return reverseStripePaymentIntent(this.stripe, externalId, amount);
   }
 }

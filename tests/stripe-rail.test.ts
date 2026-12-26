@@ -33,6 +33,19 @@ function makeMockStripe(): { client: any; calls: Call[] } {
         calls.push({ method: "paymentIntents.cancel", args: [id] });
         return { id, status: "canceled" };
       },
+      // reversePayment looks the intent up first to pick cancel vs refund.
+      // Uncaptured hold by default; the settled-refund path is covered in
+      // tests/refund-settled-and-disputed.test.ts.
+      retrieve: async (id: string) => {
+        calls.push({ method: "paymentIntents.retrieve", args: [id] });
+        return { id, status: "requires_capture", amount_received: 0 };
+      },
+    },
+    refunds: {
+      create: async (params: any, options?: any) => {
+        calls.push({ method: "refunds.create", args: [params, options] });
+        return { id: "re_test_1", status: "succeeded" };
+      },
     },
     customers: {
       create: async (params: any) => {
@@ -168,10 +181,10 @@ describe("StripeRail — capture + reverse", () => {
     expect(mock.calls[0].args[1].amount_to_capture).toBe(733);
   });
 
-  it("reversePayment normalizes canceled → reversed", async () => {
+  it("reversePayment of an uncaptured hold cancels and normalizes canceled → reversed", async () => {
     const res = await rail.reversePayment("pi_abc", 10);
     expect(res.status).toBe("reversed");
-    expect(mock.calls[0].method).toBe("paymentIntents.cancel");
+    expect(mock.calls.map((c) => c.method)).toEqual(["paymentIntents.retrieve", "paymentIntents.cancel"]);
   });
 });
 

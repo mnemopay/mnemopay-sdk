@@ -10,10 +10,12 @@
  */
 
 import { RailCaptureError, runRailCapture } from "./capture-error.js";
+import { reverseStripePaymentIntent } from "./stripe-reverse.js";
 
 // Re-export so callers can `import { RailCaptureError } from ".../rails"`.
 export { RailCaptureError, runRailCapture } from "./capture-error.js";
 export type { RailCaptureErrorContext } from "./capture-error.js";
+export { reverseStripePaymentIntent } from "./stripe-reverse.js";
 
 // ─── Interface ──────────────────────────────────────────────────────────────
 
@@ -21,6 +23,25 @@ export interface PaymentRailResult {
   externalId: string;
   status: string;
   receiptId?: string;
+}
+
+/**
+ * Capture statuses that mean the money actually moved, across every bundled
+ * rail: MockRail/Lightning/x402/AP2 "captured", Stripe "succeeded", Paystack
+ * "success", AP2 "settled", plus the obvious synonyms a custom rail may use.
+ *
+ * `settle()` only credits the wallet when `capturePayment()` returns one of
+ * these. Paystack reports "failed"/"abandoned" for a declined or abandoned
+ * checkout and Lightning reports "pending" for an unpaid invoice; neither is
+ * money.
+ */
+export const RAIL_CAPTURED_STATUSES: ReadonlySet<string> = new Set([
+  "captured", "succeeded", "success", "settled", "paid", "completed", "complete",
+]);
+
+/** True when a rail capture status means the payment is confirmed. */
+export function isRailCaptureSettled(status: string | null | undefined): boolean {
+  return typeof status === "string" && RAIL_CAPTURED_STATUSES.has(status.toLowerCase());
 }
 
 /**
@@ -230,13 +251,12 @@ export class StripeRail implements PaymentRail {
     }
   }
 
-  async reversePayment(externalId: string, _amount: number): Promise<PaymentRailResult> {
-    const intent = await this.stripe.paymentIntents.cancel(externalId);
-
-    return {
-      externalId: intent.id,
-      status: intent.status === "canceled" ? "reversed" : intent.status,
-    };
+  /**
+   * Release an uncaptured hold (cancel) or refund a captured charge
+   * (refunds.create). See stripe-reverse.ts.
+   */
+  async reversePayment(externalId: string, amount: number): Promise<PaymentRailResult> {
+    return reverseStripePaymentIntent(this.stripe, externalId, amount);
   }
 
   // ── Customer onboarding helpers ─────────────────────────────────────────

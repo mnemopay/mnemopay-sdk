@@ -32,7 +32,13 @@ const SESSION_COOKIE_NAME = (() => {
 const SESSION_SECRET = process.env.MNEMOPAY_SESSION_SECRET || process.env.MNEMOPAY_SECRET || 'mnemopay-console-dev-secret';
 const SESSION_TTL_MS = Math.max(3600_000, parseInt(process.env.MNEMOPAY_SESSION_TTL_MS || String(7 * 24 * 3600_000), 10));
 const AUTH_CODE_TTL_MS = Math.max(60_000, parseInt(process.env.MNEMOPAY_AUTH_CODE_TTL_MS || String(10 * 60_000), 10));
-const AUTH_RETURN_CODES = process.env.MNEMOPAY_AUTH_RETURN_CODES === 'true' || !PROD;
+// Sign-in codes are delivered by email only. They are echoed in the HTTP
+// response solely when an operator sets MNEMOPAY_AUTH_RETURN_CODES=true on a
+// NON-production process (local dev, CI). Production never returns them,
+// whatever the flag says. This used to be `flag || !PROD`, which handed the
+// code to anyone who could POST an email address on every staging / preview /
+// misconfigured deployment.
+const AUTH_RETURN_CODES = !PROD && process.env.MNEMOPAY_AUTH_RETURN_CODES === 'true';
 const MAX_BODY_BYTES = Math.max(1024, parseInt(process.env.MNEMOPAY_MAX_BODY_BYTES || String(1024 * 1024), 10));
 const MAX_WEBHOOK_BODY_BYTES = Math.max(MAX_BODY_BYTES, parseInt(process.env.MNEMOPAY_MAX_WEBHOOK_BODY_BYTES || String(2 * 1024 * 1024), 10));
 const AUDIT_RING_SIZE = Math.max(1000, parseInt(process.env.MNEMOPAY_AUDIT_RING_SIZE || '5000', 10));
@@ -890,8 +896,18 @@ async function deliverAuthChallenge(challenge, code) {
   }
 }
 
-function verifyAuthChallenge({ challengeId, code }) {
-  const challenge = authChallenges.get(String(challengeId || ''));
+// Sign-in needs BOTH halves: the server-issued challenge id (the login token
+// returned by POST /api/v1/auth/challenge) and the emailed code. A code on its
+// own, or a code presented against a challenge id the server never issued, is
+// rejected before any lookup.
+function verifyAuthChallenge({ challengeId, code } = {}) {
+  if (typeof challengeId !== 'string' || !/^auth_[A-Za-z0-9-]{8,80}$/.test(challengeId)) {
+    throw Object.assign(new Error('challengeId required: use the id returned by POST /api/v1/auth/challenge'), { status: 400 });
+  }
+  if (code === undefined || code === null || String(code).trim() === '') {
+    throw Object.assign(new Error('code required'), { status: 400 });
+  }
+  const challenge = authChallenges.get(challengeId);
   if (!challenge) throw Object.assign(new Error('auth challenge not found'), { status: 404 });
   if (challenge.usedAt) throw Object.assign(new Error('auth challenge already used'), { status: 409 });
   if (new Date(challenge.expiresAt).getTime() <= Date.now()) throw Object.assign(new Error('auth challenge expired'), { status: 410 });
