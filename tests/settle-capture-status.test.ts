@@ -92,6 +92,25 @@ describe("settle() — rail reports the payment did not happen", () => {
     }
   });
 
+  // The success status each bundled rail actually returns: MockRail/Lightning/x402
+  // "captured", Stripe "succeeded", Paystack "success", AP2 "settled".
+  it.each(["captured", "succeeded", "success", "settled"])(
+    "a rail reporting %s settles and credits the wallet",
+    async (okStatus) => {
+      const agent = makeAgent(railReporting(okStatus));
+      try {
+        const tx = await agent.charge(25, "paid work");
+        const settled = await agent.settle(tx.id);
+        expect(settled.status).toBe("completed");
+        expect(settled.externalStatus).toBe(okStatus);
+        expect(settled.netAmount).toBeGreaterThan(0);
+        expect((await agent.balance()).wallet).toBeCloseTo(settled.netAmount!, 2);
+      } finally {
+        agent.destroy();
+      }
+    },
+  );
+
   it("a confirmed capture still credits the wallet exactly once", async () => {
     const agent = makeAgent(railReporting("captured"));
     try {

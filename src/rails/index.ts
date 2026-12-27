@@ -89,6 +89,12 @@ export interface PaymentRail {
   /**
    * Capture/finalize the payment.
    * Called during settle(). Moves real money.
+   *
+   * `settle()` credits the wallet only when the returned `status` is one of
+   * `RAIL_CAPTURED_STATUSES` (`captured`, `succeeded`, `success`, `settled`,
+   * `paid`, `completed`, `complete`; case-insensitive). Return any other
+   * status (or throw) when the money has not been captured: the charge then
+   * stays pending and `settle()` can be retried.
    */
   capturePayment(
     externalId: string,

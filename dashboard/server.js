@@ -626,6 +626,16 @@ function deploymentReadiness() {
   };
 }
 
+// Start-up guard. The built-in default session secret is public (it is in this
+// file) and signs session cookies and login codes, so production must not run on it.
+function productionConfigError({ prod = PROD, sessionSecret = SESSION_SECRET } = {}) {
+  if (prod && sessionSecret === 'mnemopay-console-dev-secret') {
+    return 'Refusing to start: NODE_ENV=production but the session secret is the built-in default. '
+      + 'Set MNEMOPAY_SESSION_SECRET (or MNEMOPAY_SECRET) to a long random value, or run with NODE_ENV=development for local use.';
+  }
+  return null;
+}
+
 function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -3535,6 +3545,11 @@ server.on('clientError', (err, socket) => {
 });
 
 async function startServer() {
+  const configError = productionConfigError();
+  if (configError) {
+    console.error(configError);
+    throw new Error(configError);
+  }
   await loadConsoleStore();
   return new Promise((resolve) => {
     server.listen(PORT, () => {
@@ -3604,7 +3619,7 @@ module.exports = {
   _internals: {
     apiKeys, brainMemories, brainEntities, brainEdges, auditEvents,
     accountPlans, accountMembers, consoleSessions, authChallenges,
-    usageCounters, webhookIdempotency, deploymentReadiness,
+    usageCounters, webhookIdempotency, deploymentReadiness, productionConfigError,
     verifyStripeWebhookSignature, recordAudit, createApiKey,
     storeBrainMemory, queryBrain, reasonOverBrain, provisionAccount,
     onboardingState, meteringSnapshot, accountPlanFor, routeLabelFromPath,

@@ -658,6 +658,30 @@ const anonTenantSelectionAllowed = (): boolean => process.env.MNEMOPAY_ALLOW_ANO
 // local trusted process; with a token set the bearer already authenticates the caller.)
 let _httpAnonymous = false;
 
+/**
+ * HTTP mode with no MNEMOPAY_MCP_TOKEN: may this request reach the tools?
+ *
+ * Outside production the server stays open (local development, as before). In
+ * production it fails closed: with no token `mcpAuth` used to call next() for
+ * every request and `portalKeyAuth` skips requests that carry no key, so a
+ * caller with no credential at all reached the boot agent's charge / settle /
+ * refund / memory tools. The caller now needs a verified portal key, or a
+ * tenant API key on a REST route (`/api/*`, where the key pins its own tenant).
+ * A tenant key does not open the MCP transport (`/mcp`, `/messages`): there it
+ * would act as the boot agent. `allowUnauthenticated`
+ * (MNEMOPAY_ALLOW_UNAUTHENTICATED=1) restores the open behaviour on purpose.
+ */
+export function authorizeTokenlessHttp(opts: {
+  production: boolean;
+  allowUnauthenticated?: boolean;
+  portalKey: boolean;
+  tenantKey: boolean;
+  restRoute: boolean;
+}): boolean {
+  if (!opts.production || opts.allowUnauthenticated) return true;
+  return opts.portalKey || (opts.tenantKey && opts.restRoute);
+}
+
 // ─── Brain bridge (read-only) ────────────────────────────────────────────────
 // When MNEMOPAY_BRAIN_PATH points at a SQLite file, recall queries ALSO scan
 // that corpus under the fixed agentId "brain" and merge hits into the
@@ -4601,14 +4625,38 @@ export async function startServer(): Promise<void> {
 
     // ── Authentication for SSE/HTTP endpoints ────────────────────────────
     const MCP_AUTH_TOKEN = process.env.MNEMOPAY_MCP_TOKEN;
+    // With no token, production fails closed unless explicitly opted out (see authorizeTokenlessHttp).
+    const isProduction = process.env.NODE_ENV === "production";
+    const allowUnauthenticated = process.env.MNEMOPAY_ALLOW_UNAUTHENTICATED === "1";
     if (!MCP_AUTH_TOKEN) {
-      console.error("[mnemopay-mcp] WARNING: MNEMOPAY_MCP_TOKEN not set — SSE endpoints are unauthenticated");
+      if (isProduction && !allowUnauthenticated) {
+        console.error(
+          "[mnemopay-mcp] WARNING: MNEMOPAY_MCP_TOKEN not set — NODE_ENV=production, so requests without a tenant API key " +
+          "or portal key get 401. Set MNEMOPAY_MCP_TOKEN, or MNEMOPAY_ALLOW_UNAUTHENTICATED=1 to serve them anyway",
+        );
+      } else {
+        console.error("[mnemopay-mcp] WARNING: MNEMOPAY_MCP_TOKEN not set — SSE endpoints are unauthenticated");
+      }
     }
 
     _httpAnonymous = !MCP_AUTH_TOKEN;
 
     function mcpAuth(req: any, res: any, next: any) {
-      if (!MCP_AUTH_TOKEN) { next(); return; }
+      if (!MCP_AUTH_TOKEN) {
+        const allowed = authorizeTokenlessHttp({
+          production: isProduction,
+          allowUnauthenticated,
+          portalKey: !!req._portalKey,
+          tenantKey: !!req._localTenantKey,
+          restRoute: String(req.path || "").startsWith("/api/"),
+        });
+        if (!allowed) {
+          res.status(401).json({ error: "Unauthorized" });
+          return;
+        }
+        next();
+        return;
+      }
       const auth = req.headers.authorization;
       if (!auth || !constantTimeEqual(auth, `Bearer ${MCP_AUTH_TOKEN}`)) {
         res.status(401).json({ error: "Unauthorized" });

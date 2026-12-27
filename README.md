@@ -679,6 +679,8 @@ claude mcp add mnemopay -s user -- npx -y --package=@mnemopay/sdk mnemopay-mcp
 
 The shorter `npx -y @mnemopay/sdk` works from 2.0.0 (it adds an `sdk` bin alias); on 1.19.x and earlier it fails with "could not determine executable to run". HTTP mode needs `--http` (or `MNEMOPAY_TRANSPORT=http`); in 1.19.x a bare `PORT` variable also switched it.
 
+In HTTP mode set `MNEMOPAY_MCP_TOKEN`; clients then send `Authorization: Bearer <token>`. Without it the server is open, which is meant for local development only: with `NODE_ENV=production` (the Docker image's default) and no token, requests that carry no tenant API key or portal key get 401, unless you set `MNEMOPAY_ALLOW_UNAUTHENTICATED=1`.
+
 **Default tool group: `essentials` (25 of 95 tools).** Governance comes first:
 check consequential actions against a policy, record what the agent did,
 and export a hash-chained evidence bundle. All of it runs locally with no API keys.
