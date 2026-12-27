@@ -1839,6 +1839,7 @@ export class MnemoPayLite extends EventEmitter {
     }
 
     const priorStatus = tx.status;
+    let closedDispute: Dispute | undefined;
     if (priorStatus === "completed" || priorStatus === "disputed") {
       // Both states hold settled money in the wallet: dispute() only flags a
       // settlement, it does not move funds. Refunding a disputed charge used to
@@ -1858,7 +1859,10 @@ export class MnemoPayLite extends EventEmitter {
         // Close the open dispute with the outcome the money now reflects, so
         // fraud state, counters and the ledger agree (mirrors resolveDispute).
         const open = this.fraud.getDisputes(this.agentId).find((d) => d.txId === tx.id && d.status === "open");
-        if (open) this.fraud.resolveDispute(open.id, "refund");
+        if (open) {
+          this.fraud.resolveDispute(open.id, "refund");
+          closedDispute = open;
+        }
         this._disputeCount = Math.max(this._disputeCount - 1, 0);
       }
     } else if (priorStatus === "pending") {
@@ -1869,6 +1873,11 @@ export class MnemoPayLite extends EventEmitter {
 
     this.audit("payment:refunded", { id: tx.id, amount: tx.amount, netRefunded: tx.netAmount ?? tx.amount, priorStatus });
     this.emit("payment:refunded", { id: tx.id });
+    if (closedDispute) {
+      // The refund answered the dispute: record and announce that like resolveDispute() does.
+      this.audit("dispute:resolved", { disputeId: closedDispute.id, outcome: "refund", txId: tx.id });
+      this.emit("dispute:resolved", { disputeId: closedDispute.id, outcome: "refund" });
+    }
     this.adaptive.observe({ type: "refund", agentId: this.agentId, amount: tx.amount, timestamp: Date.now() });
     this.log(`Refunded $${tx.amount.toFixed(2)} (was ${priorStatus}) → reputation: ${this._reputation.toFixed(2)}`);
     // Evict terminal tx from map
@@ -1943,6 +1952,18 @@ export class MnemoPayLite extends EventEmitter {
       const tx = this.transactions.get(pending.txId) ??
         this._recentTxBuffer.find(t => t.id === pending.txId);
       if (tx && tx.agentId !== this.agentId) throw new Error("Unauthorized: cannot resolve another agent's dispute");
+      // A refund outcome IS a refund: run it through refund(), which reverses
+      // the payment on the rail, debits the wallet, writes the ledger reversal
+      // and closes this dispute (with its own dispute:resolved audit + event).
+      // This path used to debit the wallet only — no rail call, no ledger
+      // entry — so the payer never got the money back and the books did not
+      // balance. Nothing is marked resolved before the rail call: a rail
+      // failure throws and leaves the dispute open, so it can be retried.
+      if (outcome === "refund" && pending.status === "open" && tx?.status === "disputed") {
+        await this.refund(tx.id);
+        this.log(`Dispute ${disputeId} resolved: refund`);
+        return this.fraud.getDispute(disputeId) ?? pending;
+      }
     }
     const d = this.fraud.resolveDispute(disputeId, outcome);
     // Disputed txs are evicted to the ring buffer; check both places
@@ -1950,25 +1971,11 @@ export class MnemoPayLite extends EventEmitter {
       this._recentTxBuffer.find(t => t.id === d.txId);
     if (!tx) throw new Error("Dispute references unknown transaction");
 
-    if (outcome === "refund") {
-      if (tx.status === "disputed") {
-        const refundAmount = tx.netAmount ?? tx.amount;
-        // Ledger first, then wallet (atomic ordering)
-        this._wallet = Math.max(this._wallet - refundAmount, 0);
-        this._reputation = Math.max(this._reputation - 0.05, 0);
-        this._streak.currentStreak = 0;
-        this._streak.streakBonus = 0;
-        tx.status = "refunded";
-        this._refundedCount++;
-        this._disputeCount = Math.max(this._disputeCount - 1, 0);
-      }
-    } else {
-      if (tx.status === "disputed") {
-        tx.status = "completed"; // Restore to completed
-        this._settledCount++;
-        this._totalValueSettled += tx.netAmount ?? tx.amount;
-        this._disputeCount = Math.max(this._disputeCount - 1, 0);
-      }
+    if (outcome === "uphold" && tx.status === "disputed") {
+      tx.status = "completed"; // Restore to completed
+      this._settledCount++;
+      this._totalValueSettled += tx.netAmount ?? tx.amount;
+      this._disputeCount = Math.max(this._disputeCount - 1, 0);
     }
     this.audit("dispute:resolved", { disputeId, outcome, txId: d.txId });
     this._saveToDisk();

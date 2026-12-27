@@ -35,5 +35,14 @@ COPY --from=sdk-build /sdk/dist /app/node_modules/@mnemopay/sdk/dist
 RUN node -e "const p='/app/node_modules/@mnemopay/sdk/package.json'; const fs=require('fs'); const j=JSON.parse(fs.readFileSync(p)); delete j.exports; fs.writeFileSync(p, JSON.stringify(j,null,2));"
 
 COPY dashboard/ ./
+
+# Production by default: server.js keys its security switches on NODE_ENV
+# (sign-in codes in API responses, unsigned Stripe webhooks, cookie flags,
+# CORS) and, in production, refuses to start on the built-in default session
+# secret. Every current deployment of this image already sets
+# NODE_ENV=production itself; this is the fallback for one that forgets.
+# For a local run of this image: docker run -e NODE_ENV=development ...
+ENV NODE_ENV=production
+
 EXPOSE 3200
 CMD ["node", "server.js"]

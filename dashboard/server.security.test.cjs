@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { spawnSync } = require('child_process');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mnemopay-sec-'));
 const PORT = 5000 + Math.floor(Math.random() * 1000);
@@ -229,6 +230,25 @@ async function main() {
     });
     assert.strictEqual(foreign.status, 200, `foreign event must be acked, got ${foreign.status} ${JSON.stringify(foreign.body)}`);
     assert.strictEqual(foreign.body.ignored, true);
+
+    // 13. Production refuses to start on the built-in default session secret (it is
+    // public, and it signs session cookies and login codes). Dev mode is unchanged.
+    const { productionConfigError } = _internals;
+    assert.match(productionConfigError({ prod: true, sessionSecret: 'mnemopay-console-dev-secret' }), /MNEMOPAY_SESSION_SECRET/);
+    assert.strictEqual(productionConfigError({ prod: true, sessionSecret: 'a-real-secret' }), null);
+    assert.strictEqual(productionConfigError({ prod: false, sessionSecret: 'mnemopay-console-dev-secret' }), null);
+    const childEnv = {
+      ...process.env,
+      NODE_ENV: 'production',
+      PORT: String(PORT + 1000),
+      MNEMOPAY_CONSOLE_STORE: path.join(TMP, 'child-store.json'),
+      MNEMOPAY_PERSIST_DIR: TMP,
+    };
+    delete childEnv.MNEMOPAY_SESSION_SECRET;
+    delete childEnv.MNEMOPAY_SECRET;
+    const child = spawnSync(process.execPath, [path.join(__dirname, 'server.js')], { env: childEnv, encoding: 'utf8', timeout: 30_000 });
+    assert.strictEqual(child.status, 1, `production start on the default secret must exit 1, got ${child.status}: ${child.stderr}`);
+    assert.match(child.stderr, /MNEMOPAY_SESSION_SECRET/);
 
     console.log('server.security.test.cjs OK');
   } finally {

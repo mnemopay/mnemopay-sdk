@@ -6,6 +6,28 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 
 ## [Unreleased]
 
+### Follow-ups from an independent review (Duet) of the payments / sign-in fixes
+
+Security:
+- HTTP server: with `NODE_ENV=production` and no `MNEMOPAY_MCP_TOKEN`, a request that carries no credential is
+  refused with 401 instead of reaching the boot agent's tools (`charge`, `settle`, `refund`, memories). A verified
+  portal key still works everywhere; a tenant API key still works on the REST routes (`/api/*`) and does not open
+  the MCP transport (`/mcp`, `/messages`), where it would act as the boot agent. `MNEMOPAY_ALLOW_UNAUTHENTICATED=1`
+  restores the open server on purpose; outside production nothing changes. Rule: `authorizeTokenlessHttp`.
+- Dashboard image (`dashboard/Dockerfile`) sets `NODE_ENV=production` by default (the Railway and Fly services
+  already set it themselves), and `dashboard/server.js` refuses to start in production while the session secret is
+  the built-in default (`productionConfigError`).
+
+Fixed:
+- `resolveDispute(id, "refund")` now runs the refund through `refund()`: it reverses the payment on the rail and
+  writes the ledger reversal (it used to debit the wallet only, so the payer never got the money back and the books
+  did not balance), emits `payment:refunded`, and a rail failure throws and leaves the dispute open so it can be
+  retried. `refund()` of a disputed charge now also records and emits `dispute:resolved` when it closes the dispute.
+- `PaymentRail.capturePayment` documents the statuses `settle()` accepts as a confirmed capture.
+
+Tests: `tests/dispute-refund-paths.test.ts`, `tests/mcp-http-auth-fail-closed.test.ts`, confirmed-status cases in
+`tests/settle-capture-status.test.ts`, case 13 in `dashboard/server.security.test.cjs`.
+
 ### Payments: unpaid charges, settled refunds, disputed refunds; dashboard sign-in codes
 
 Security / correctness:
