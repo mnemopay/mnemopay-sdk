@@ -4,7 +4,7 @@ All notable changes to `@mnemopay/sdk` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [2.0.1] - 2026-12-27
 
 ### Follow-ups from an independent review (Duet) of the payments / sign-in fixes
 
