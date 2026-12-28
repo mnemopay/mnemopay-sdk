@@ -46,3 +46,15 @@ stress-3m-run-*.log
 
 # Railway IaC: local cutover snapshot (undo data, not config)
 .railway/.cac-migration.json
+
+# Internal / marketing material: never commit to this public repo
+marketing/
+_drafts/
+status.md
+status-archive.md
+MESSAGING-UNIFIED.md
+docs/strategy-*/
+docs/*STRATEGY*.md
+docs/CLAUDE-WORK-PATTERN.md
+docs/jkai-*.md
+site/video-scripts*.md
