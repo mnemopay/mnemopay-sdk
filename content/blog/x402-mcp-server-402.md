@@ -170,6 +170,6 @@ npm install @mnemopay/sdk
 - repo: https://github.com/mnemopay/mnemopay-sdk
 - python: `pip install mnemopay` (1.0.0b1)
 
-if you want this running in your MCP server by Monday and you'd rather not debug the verify path yourself, grab a slot at cal.com/jerryomiagbo/discovery. I'm running a $997 AI audit this month for teams who already have an agent in production and need the boring infrastructure (billing, reputation, fraud, audit trail) wired up before their next round; if that's you, mention "x402" in the booking and I'll skip the discovery half.
+if you want this running in your MCP server by Monday and you'd rather not debug the verify path yourself, grab a slot at https://getbizsuite.com/book. I'm running a $997 AI audit this month for teams who already have an agent in production and need the boring infrastructure (billing, reputation, fraud, audit trail) wired up before their next round; if that's you, mention "x402" in the booking and I'll skip the discovery half.
 
 the LLM tokens are real money. the calls are real value. the only thing missing is a price tag the agent can read.
